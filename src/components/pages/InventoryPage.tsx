@@ -1,9 +1,11 @@
-import React, { useState, useMemo } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useApp } from '../../context/AppContext'
-import type { Medicine } from '../../types'
+import type { BackendMedicine, TransactionType } from '../../types/api'
+import { formatApiError } from '../../services/api'
 import { Badge } from '../common/Badge'
 import { Modal } from '../common/Modal'
 import { EmptyState } from '../common/EmptyState'
+import { ApiStateBanner } from '../common/ApiStateBanner'
 import {
   Search,
   Filter,
@@ -12,105 +14,291 @@ import {
   Eye,
   SlidersHorizontal,
   MapPin,
-  Sparkles,
   Download,
+  Plus,
+  History,
 } from 'lucide-react'
 
 export const InventoryPage: React.FC = () => {
   const {
     medicines,
+    medicineStocks,
     batches,
+    transactions,
     searchQuery,
     setSearchQuery,
     pharmacyProfile,
     addToast,
-    setCurrentPage,
-    adjustMedicineStock,
+    isLoadingData,
+    apiError,
+    refreshAllData,
+    createMedicine,
+    createBatch,
+    recordLedgerTransaction,
   } = useApp()
 
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
   const [stockStatusFilter, setStockStatusFilter] = useState<string>('all')
   const [expiryStatusFilter, setExpiryStatusFilter] = useState<string>('all')
   const [sortBy, setSortBy] = useState<'name' | 'stock-asc' | 'stock-desc' | 'valuation'>('stock-asc')
-  const [selectedMedicine, setSelectedMedicine] = useState<Medicine | null>(null)
-  const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false)
-  const [adjustQty, setAdjustQty] = useState<number>(0)
-  const [adjustReason, setAdjustReason] = useState<string>('Physical audit variance')
 
-  // Categories list
+  const [selectedMedicine, setSelectedMedicine] = useState<BackendMedicine | null>(null)
+  const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false)
+  const [adjustBatchId, setAdjustBatchId] = useState<number>(0)
+  const [adjustType, setAdjustType] = useState<TransactionType>('ADJUSTMENT')
+  const [adjustQty, setAdjustQty] = useState<number>(1)
+  const [adjustNotes, setAdjustNotes] = useState<string>('Physical audit reconciliation')
+  const [isSubmittingTx, setIsSubmittingTx] = useState(false)
+  const [modalError, setModalError] = useState<string | null>(null)
+
+  // Add Medicine Modal
+  const [isAddMedOpen, setIsAddMedOpen] = useState(false)
+  const [newMedName, setNewMedName] = useState('')
+  const [newBrandName, setNewBrandName] = useState('')
+  const [newGenericName, setNewGenericName] = useState('')
+  const [newCategory, setNewCategory] = useState('Analgesics')
+  const [newUnit, setNewUnit] = useState('strip')
+  const [newReorderLevel, setNewReorderLevel] = useState(10)
+  const [isCreatingMed, setIsCreatingMed] = useState(false)
+
+  // Add Batch Modal
+  const [isAddBatchOpen, setIsAddBatchOpen] = useState(false)
+  const [batchMedId, setBatchMedId] = useState<number>(0)
+  const [batchNumber, setBatchNumber] = useState('')
+  const [batchExpiry, setBatchExpiry] = useState('')
+  const [batchQty, setBatchQty] = useState(50)
+  const [batchCost, setBatchCost] = useState('20.00')
+  const [batchMrp, setBatchMrp] = useState('30.00')
+  const [batchSupplier, setBatchSupplier] = useState('')
+  const [batchRack, setBatchRack] = useState('')
+  const [isCreatingBatch, setIsCreatingBatch] = useState(false)
+
   const categories = useMemo(() => {
     const set = new Set<string>()
-    medicines.forEach((m) => set.add(m.category))
-    return ['all', ...Array.from(set)]
+    medicines.forEach((m) => {
+      if (m.category) set.add(m.category)
+    })
+    return ['all', ...Array.from(set).sort()]
   }, [medicines])
 
-  // Helper to get active batches for a medicine directly from batches state
-  const getMedicineBatches = (medId: string) => {
-    return batches.filter((b) => b.medicineId === medId)
-  }
+  const getMedicineBatches = (medId: number) => batches.filter((b) => b.medicine_id === medId)
 
-  // Filtered & sorted medicines
+  const getMedicineValuation = (medId: number) =>
+    getMedicineBatches(medId).reduce(
+      (sum, b) => sum + b.current_stock * Number(b.purchase_price || 0),
+      0
+    )
+
   const filteredMedicines = useMemo(() => {
     return medicines
       .filter((med) => {
-        const medBatches = batches.filter((b) => b.medicineId === med.id)
+        const medBatches = batches.filter((b) => b.medicine_id === med.id)
+        const stock = medicineStocks[med.id]
+        const availableStock = stock?.available_stock ?? 0
+        const totalStock = stock?.total_stock ?? 0
+        const isLow = Boolean(stock?.is_low_stock)
+        const q = searchQuery.toLowerCase().trim()
+
         const matchesSearch =
-          !searchQuery ||
-          med.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          med.genericName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          med.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          med.preferredSupplier.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          medBatches.some((b) => b.batchNumber.toLowerCase().includes(searchQuery.toLowerCase()))
+          !q ||
+          med.medicine_name.toLowerCase().includes(q) ||
+          (med.brand_name || '').toLowerCase().includes(q) ||
+          (med.generic_name || '').toLowerCase().includes(q) ||
+          (med.category || '').toLowerCase().includes(q) ||
+          medBatches.some((b) => b.batch_number.toLowerCase().includes(q))
 
         const matchesCategory =
-          categoryFilter === 'all' || med.category === categoryFilter
+          categoryFilter === 'all' || (med.category || '') === categoryFilter
 
         const matchesStock =
           stockStatusFilter === 'all'
             ? true
             : stockStatusFilter === 'low_stock'
-            ? med.status === 'low_stock' || med.totalStock <= med.reorderLevel
-            : stockStatusFilter === 'out_of_stock'
-            ? med.totalStock === 0
-            : med.status === 'in_stock' && med.totalStock > med.reorderLevel
+              ? isLow && availableStock > 0
+              : stockStatusFilter === 'out_of_stock'
+                ? totalStock === 0
+                : !isLow && availableStock > 0
 
         const matchesExpiry =
           expiryStatusFilter === 'all'
             ? true
             : expiryStatusFilter === 'near_expiry'
-            ? medBatches.some(
-                (b) => b.daysToExpiry <= pharmacyProfile.nearExpiryThresholdDays
-              )
-            : !medBatches.some(
-                (b) => b.daysToExpiry <= pharmacyProfile.nearExpiryThresholdDays
-              )
+              ? medBatches.some(
+                  (b) =>
+                    b.current_stock > 0 &&
+                    (b.is_expired || b.days_until_expiry <= pharmacyProfile.nearExpiryThresholdDays)
+                )
+              : !medBatches.some(
+                  (b) =>
+                    b.current_stock > 0 &&
+                    (b.is_expired || b.days_until_expiry <= pharmacyProfile.nearExpiryThresholdDays)
+                )
 
         return matchesSearch && matchesCategory && matchesStock && matchesExpiry
       })
       .sort((a, b) => {
-        if (sortBy === 'name') return a.name.localeCompare(b.name)
-        if (sortBy === 'stock-asc') return a.totalStock - b.totalStock
-        if (sortBy === 'stock-desc') return b.totalStock - a.totalStock
-        if (sortBy === 'valuation') return b.totalStock * b.unitCost - a.totalStock * a.unitCost
+        const stockA = medicineStocks[a.id]?.total_stock ?? 0
+        const stockB = medicineStocks[b.id]?.total_stock ?? 0
+        if (sortBy === 'name') return a.medicine_name.localeCompare(b.medicine_name)
+        if (sortBy === 'stock-asc') return stockA - stockB
+        if (sortBy === 'stock-desc') return stockB - stockA
+        if (sortBy === 'valuation') return getMedicineValuation(b.id) - getMedicineValuation(a.id)
         return 0
       })
-  }, [medicines, batches, searchQuery, categoryFilter, stockStatusFilter, expiryStatusFilter, sortBy, pharmacyProfile.nearExpiryThresholdDays])
+  }, [
+    medicines,
+    batches,
+    medicineStocks,
+    searchQuery,
+    categoryFilter,
+    stockStatusFilter,
+    expiryStatusFilter,
+    sortBy,
+    pharmacyProfile.nearExpiryThresholdDays,
+  ])
 
-  const handleOpenAdjust = (med: Medicine) => {
+  const handleOpenAdjust = (med: BackendMedicine) => {
+    const medBatches = getMedicineBatches(med.id)
     setSelectedMedicine(med)
-    setAdjustQty(med.totalStock)
+    setAdjustBatchId(medBatches[0]?.id ?? 0)
+    setAdjustType('ADJUSTMENT')
+    setAdjustQty(1)
+    setAdjustNotes('Physical audit reconciliation')
+    setModalError(null)
     setIsAdjustModalOpen(true)
   }
 
-  const handleSaveAdjustment = () => {
-    if (!selectedMedicine) return
-    adjustMedicineStock(selectedMedicine.id, adjustQty, adjustReason)
-    setIsAdjustModalOpen(false)
+  const handleSaveLedgerMovement = async () => {
+    if (!selectedMedicine || !adjustBatchId) {
+      setModalError('Select a batch before posting a ledger movement.')
+      return
+    }
+    setIsSubmittingTx(true)
+    setModalError(null)
+    try {
+      const tx = await recordLedgerTransaction({
+        medicine_id: selectedMedicine.id,
+        batch_id: adjustBatchId,
+        transaction_type: adjustType,
+        quantity: adjustQty,
+        reference_type: 'UI_MANUAL_LEDGER',
+        notes: adjustNotes.trim() || undefined,
+      })
+      setIsAdjustModalOpen(false)
+      addToast(
+        'Ledger Entry Recorded',
+        `${tx.transaction_type} updated batch stock from ${tx.stock_before} to ${tx.stock_after}.`,
+        'success'
+      )
+    } catch (err) {
+      setModalError(formatApiError(err))
+    } finally {
+      setIsSubmittingTx(false)
+    }
+  }
+
+  const handleCreateMedicine = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setIsCreatingMed(true)
+    setModalError(null)
+    try {
+      const created = await createMedicine({
+        medicine_name: newMedName.trim(),
+        brand_name: newBrandName.trim() || null,
+        generic_name: newGenericName.trim() || null,
+        category: newCategory.trim() || null,
+        unit: newUnit.trim() || 'strip',
+        reorder_level: newReorderLevel,
+      })
+      setIsAddMedOpen(false)
+      setNewMedName('')
+      setNewBrandName('')
+      setNewGenericName('')
+      addToast('Medicine Added', `${created.medicine_name} registered in Medicine Master.`, 'success')
+    } catch (err) {
+      setModalError(formatApiError(err))
+    } finally {
+      setIsCreatingMed(false)
+    }
+  }
+
+  const handleCreateBatch = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!batchMedId) {
+      setModalError('Please select a medicine.')
+      return
+    }
+    setIsCreatingBatch(true)
+    setModalError(null)
+    try {
+      const created = await createBatch({
+        medicine_id: batchMedId,
+        batch_number: batchNumber.trim(),
+        expiry_date: batchExpiry,
+        quantity_received: batchQty,
+        purchase_price: batchCost,
+        mrp: batchMrp,
+        supplier_name: batchSupplier.trim() || null,
+        storage_location: batchRack.trim() || null,
+      })
+      setIsAddBatchOpen(false)
+      setBatchNumber('')
+      addToast(
+        'Batch Registered',
+        `Batch ${created.batch_number} created with opening stock ${created.current_stock}.`,
+        'success'
+      )
+    } catch (err) {
+      setModalError(formatApiError(err))
+    } finally {
+      setIsCreatingBatch(false)
+    }
   }
 
   const handleExportCsv = () => {
-    addToast('Inventory CSV Generated', 'Downloaded dispensary inventory snapshot (Marg ERP compatible format).', 'info')
+    const header = [
+      'id',
+      'medicine_name',
+      'brand_name',
+      'generic_name',
+      'category',
+      'unit',
+      'total_stock',
+      'available_stock',
+      'expired_stock',
+      'reorder_level',
+    ].join(',')
+    const lines = filteredMedicines.map((m) => {
+      const s = medicineStocks[m.id]
+      return [
+        m.id,
+        JSON.stringify(m.medicine_name),
+        JSON.stringify(m.brand_name || ''),
+        JSON.stringify(m.generic_name || ''),
+        JSON.stringify(m.category || ''),
+        JSON.stringify(m.unit),
+        s?.total_stock ?? 0,
+        s?.available_stock ?? 0,
+        s?.expired_stock ?? 0,
+        m.reorder_level,
+      ].join(',')
+    })
+    const blob = new Blob([[header, ...lines].join('\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `medstock_inventory_${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+    addToast('Inventory CSV Exported', `Exported ${filteredMedicines.length} medicines.`, 'info')
   }
+
+  const selectedMedBatches = selectedMedicine ? getMedicineBatches(selectedMedicine.id) : []
+  const selectedMedTxs = selectedMedicine
+    ? transactions.filter((t) => t.medicine_id === selectedMedicine.id).slice(0, 10)
+    : []
 
   return (
     <div className="space-y-6">
@@ -119,51 +307,71 @@ export const InventoryPage: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold tracking-tight text-slate-900">
-              Master Medicine & Batch Inventory
+              Master Medicine &amp; Batch Inventory
             </h2>
             <span className="text-xs font-semibold bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full border border-slate-200">
               {filteredMedicines.length} of {medicines.length} SKUs
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Real-time stock on hand, unit cost, batch expiries, and dispensary shelf locations.
+            Live stock totals, FEFO batches, expiry analytics, and ledger-backed stock movements.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs"
+            disabled={filteredMedicines.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" />
             Export CSV
           </button>
           <button
-            onClick={() => setCurrentPage('purchase-recommendations')}
+            onClick={() => {
+              setModalError(null)
+              setBatchMedId(medicines[0]?.id ?? 0)
+              setIsAddBatchOpen(true)
+            }}
+            disabled={medicines.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs disabled:opacity-50"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Register Batch
+          </button>
+          <button
+            onClick={() => {
+              setModalError(null)
+              setIsAddMedOpen(true)
+            }}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            Reorder Low Stock
+            <Plus className="w-3.5 h-3.5" />
+            Add Medicine
           </button>
         </div>
       </div>
 
+      <ApiStateBanner
+        isLoading={isLoadingData}
+        error={apiError}
+        onRetry={() => void refreshAllData(false)}
+      />
+
       {/* Filter Bar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {/* Search Box */}
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Filter by name, generic salt, batch..."
+              placeholder="Filter by name, brand, generic, batch..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 bg-slate-50/50"
             />
           </div>
 
-          {/* Category Filter */}
           <div className="flex items-center gap-2">
             <Filter className="w-4 h-4 text-slate-400 shrink-0 hidden sm:block" />
             <select
@@ -182,7 +390,6 @@ export const InventoryPage: React.FC = () => {
             </select>
           </div>
 
-          {/* Stock Status Filter */}
           <div>
             <select
               value={stockStatusFilter}
@@ -190,35 +397,32 @@ export const InventoryPage: React.FC = () => {
               className="w-full py-2 px-3 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:border-emerald-600 bg-slate-50/50 font-medium text-slate-700"
             >
               <option value="all">All Stock Statuses</option>
-              <option value="low_stock">⚠️ Low Stock (Under Reorder)</option>
-              <option value="in_stock">✅ Healthy Stock</option>
-              <option value="out_of_stock">⛔ Out of Stock (0 Units)</option>
+              <option value="low_stock">Low Stock (Under Reorder)</option>
+              <option value="in_stock">Healthy Stock</option>
+              <option value="out_of_stock">Out of Stock (0 Units)</option>
             </select>
           </div>
 
-          {/* Sort By */}
           <div className="flex items-center gap-2">
             <ArrowUpDown className="w-4 h-4 text-slate-400 shrink-0 hidden sm:block" />
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as any)}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
               className="w-full py-2 px-3 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:border-emerald-600 bg-slate-50/50 font-medium text-slate-700"
             >
-              <option value="stock-asc">Stock: Low to High (Urgent First)</option>
+              <option value="stock-asc">Stock: Low to High</option>
               <option value="stock-desc">Stock: High to Low</option>
-              <option value="valuation">Inventory Valuation: High to Low</option>
+              <option value="valuation">Valuation: High to Low</option>
               <option value="name">Medicine Name: A to Z</option>
             </select>
           </div>
         </div>
 
-        {/* Quick Filter Badges */}
         <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
           <span className="text-slate-400 text-[11px] font-semibold">Quick Filters:</span>
           <button
             onClick={() => {
-              setStockStatusFilter('low_stock')
-              setCategoryFilter('all')
+              setStockStatusFilter(stockStatusFilter === 'low_stock' ? 'all' : 'low_stock')
             }}
             className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
               stockStatusFilter === 'low_stock'
@@ -229,30 +433,21 @@ export const InventoryPage: React.FC = () => {
             Low Stock Only
           </button>
           <button
-            onClick={() => {
+            onClick={() =>
               setExpiryStatusFilter(expiryStatusFilter === 'near_expiry' ? 'all' : 'near_expiry')
-            }}
+            }
             className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
               expiryStatusFilter === 'near_expiry'
                 ? 'bg-amber-50 text-amber-800 border-amber-300'
                 : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
             }`}
           >
-            Near-Expiry Batches (&lt;60d)
+            Near-Expiry / Expired Batches
           </button>
-          <button
-            onClick={() => {
-              setCategoryFilter('Antibiotics')
-            }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
-              categoryFilter === 'Antibiotics'
-                ? 'bg-sky-50 text-sky-800 border-sky-300'
-                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-            }`}
-          >
-            Antibiotics
-          </button>
-          {(categoryFilter !== 'all' || stockStatusFilter !== 'all' || expiryStatusFilter !== 'all' || searchQuery) && (
+          {(categoryFilter !== 'all' ||
+            stockStatusFilter !== 'all' ||
+            expiryStatusFilter !== 'all' ||
+            searchQuery) && (
             <button
               onClick={() => {
                 setCategoryFilter('all')
@@ -268,8 +463,26 @@ export const InventoryPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Medicines Table */}
-      {filteredMedicines.length === 0 ? (
+      {/* Empty or Table */}
+      {!isLoadingData && medicines.length === 0 ? (
+        <EmptyState
+          title={apiError ? 'Unable to load medicines' : 'No medicines in database yet'}
+          description={
+            apiError
+              ? 'Resolve the backend connection error above and click Retry.'
+              : 'Add your first medicine to Medicine Master or import a purchase CSV after registering medicines.'
+          }
+          actionLabel={apiError ? 'Retry Connection' : 'Add First Medicine'}
+          onAction={() => {
+            if (apiError) {
+              void refreshAllData(false)
+            } else {
+              setModalError(null)
+              setIsAddMedOpen(true)
+            }
+          }}
+        />
+      ) : filteredMedicines.length === 0 ? (
         <EmptyState
           title="No medicines match your filters"
           description="Try broadening your search term or resetting category and stock status filters."
@@ -287,13 +500,13 @@ export const InventoryPage: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 font-semibold uppercase tracking-wider border-b border-slate-200/80">
                 <tr>
-                  <th className="py-3 px-4">Medicine & Generic Details</th>
+                  <th className="py-3 px-4">Medicine &amp; Brand</th>
                   <th className="py-3 px-3">Category</th>
-                  <th className="py-3 px-3">Stock Units</th>
-                  <th className="py-3 px-3">Days Supply</th>
-                  <th className="py-3 px-3">Reorder Point</th>
-                  <th className="py-3 px-3">Batches on Shelf</th>
-                  <th className="py-3 px-3">Unit Cost / MRP</th>
+                  <th className="py-3 px-3">Total Stock</th>
+                  <th className="py-3 px-3">Available / Expired</th>
+                  <th className="py-3 px-3">Reorder Level</th>
+                  <th className="py-3 px-3">Earliest Batch (FEFO)</th>
+                  <th className="py-3 px-3">Latest Cost / MRP</th>
                   <th className="py-3 px-3">Status</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
@@ -301,9 +514,12 @@ export const InventoryPage: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {filteredMedicines.map((med) => {
                   const medBatches = getMedicineBatches(med.id)
-                  const nearestBatch = medBatches.slice().sort((a, b) => a.daysToExpiry - b.daysToExpiry)[0]
-                  const hasNearExpiry = nearestBatch && nearestBatch.daysToExpiry <= pharmacyProfile.nearExpiryThresholdDays
-                  const isStockCritical = med.totalStock === 0 || med.daysOfSupply <= 2
+                  const stock = medicineStocks[med.id]
+                  const totalStock = stock?.total_stock ?? 0
+                  const availStock = stock?.available_stock ?? 0
+                  const expStock = stock?.expired_stock ?? 0
+                  const isLow = Boolean(stock?.is_low_stock)
+                  const nearestBatch = medBatches[0]
 
                   return (
                     <tr
@@ -313,53 +529,72 @@ export const InventoryPage: React.FC = () => {
                     >
                       <td className="py-3 px-4">
                         <div className="font-bold text-slate-900 group-hover:text-emerald-700 transition-colors">
-                          {med.name}
+                          {med.medicine_name}
+                          {med.brand_name ? (
+                            <span className="text-slate-500 font-medium"> ({med.brand_name})</span>
+                          ) : null}
                         </div>
                         <div className="text-[11px] text-slate-500 font-medium line-clamp-1">
-                          {med.genericName}
+                          {med.generic_name || 'No generic salt specified'}
                         </div>
                         <div className="text-[10px] text-slate-400 mt-0.5">
-                          {med.dosageForm} • {med.unit}
+                          Unit: {med.unit} • ID #{med.id}
                         </div>
                       </td>
 
                       <td className="py-3 px-3">
                         <span className="inline-block px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-medium text-[11px]">
-                          {med.category}
+                          {med.category || 'Uncategorized'}
                         </span>
                       </td>
 
                       <td className="py-3 px-3 font-mono">
-                        <div className={`text-sm font-bold ${med.totalStock === 0 ? 'text-rose-600' : isStockCritical ? 'text-rose-600' : 'text-slate-900'}`}>
-                          {med.totalStock}
+                        <div
+                          className={`text-sm font-bold ${
+                            availStock === 0
+                              ? 'text-rose-600'
+                              : isLow
+                                ? 'text-amber-600'
+                                : 'text-slate-900'
+                          }`}
+                        >
+                          {totalStock}
                         </div>
-                        <div className="text-[10px] text-slate-400">
-                          {med.totalStock === 0 ? 'Out of Stock' : `${med.dailyVelocity}/day sold`}
-                        </div>
+                        <div className="text-[10px] text-slate-400">{medBatches.length} batches</div>
                       </td>
 
                       <td className="py-3 px-3 font-mono">
-                        <span className={`font-semibold ${med.daysOfSupply <= 2 ? 'text-rose-600' : med.daysOfSupply <= 5 ? 'text-amber-600' : 'text-emerald-700'}`}>
-                          {med.daysOfSupply.toFixed(1)} days
-                        </span>
+                        <div className="font-semibold text-emerald-700">{availStock} usable</div>
+                        {expStock > 0 && (
+                          <div className="text-[10px] text-rose-600 font-semibold">
+                            {expStock} expired
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3 px-3 font-mono text-slate-700">
-                        <div>{med.reorderLevel} units</div>
-                        <div className="text-[10px] text-slate-400">Safety: {med.safetyStock}</div>
+                        {med.reorder_level} {med.unit}
                       </td>
 
                       <td className="py-3 px-3">
-                        {medBatches.length > 0 ? (
+                        {nearestBatch ? (
                           <div>
                             <div className="flex items-center gap-1 font-mono text-[11px] text-slate-800">
-                              <span>{nearestBatch.batchNumber}</span>
-                              {hasNearExpiry && (
-                                <span className="w-2 h-2 rounded-full bg-amber-500" title="Near expiry" />
+                              <span>{nearestBatch.batch_number}</span>
+                              {nearestBatch.expiry_status !== 'normal' && (
+                                <span
+                                  className={`w-2 h-2 rounded-full ${
+                                    nearestBatch.is_expired ? 'bg-rose-500' : 'bg-amber-500'
+                                  }`}
+                                />
                               )}
                             </div>
                             <div className="text-[10px] text-slate-500">
-                              Exp: {nearestBatch.expiryDate} ({nearestBatch.daysToExpiry}d)
+                              Exp: {nearestBatch.expiry_date} (
+                              {nearestBatch.is_expired
+                                ? 'Expired'
+                                : `${nearestBatch.days_until_expiry}d`}
+                              )
                             </div>
                           </div>
                         ) : (
@@ -368,17 +603,33 @@ export const InventoryPage: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-3 font-mono">
-                        <div className="font-semibold text-slate-900">₹{med.unitCost.toFixed(1)}</div>
-                        <div className="text-[10px] text-slate-400">MRP: ₹{med.mrp.toFixed(1)}</div>
+                        {nearestBatch ? (
+                          <>
+                            <div className="font-semibold text-slate-900">
+                              ₹{Number(nearestBatch.purchase_price).toFixed(2)}
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              MRP: ₹{Number(nearestBatch.mrp).toFixed(2)}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
                       </td>
 
                       <td className="py-3 px-3">
-                        {med.totalStock === 0 ? (
-                          <Badge variant="critical" size="sm" dot>Out of Stock</Badge>
-                        ) : med.status === 'low_stock' || med.totalStock <= med.reorderLevel ? (
-                          <Badge variant="warning" size="sm" dot>Low Stock</Badge>
+                        {availStock === 0 ? (
+                          <Badge variant="critical" size="sm" dot>
+                            Out of Stock
+                          </Badge>
+                        ) : isLow ? (
+                          <Badge variant="warning" size="sm" dot>
+                            Low Stock
+                          </Badge>
                         ) : (
-                          <Badge variant="success" size="sm" dot>In Stock</Badge>
+                          <Badge variant="success" size="sm" dot>
+                            In Stock
+                          </Badge>
                         )}
                       </td>
 
@@ -387,14 +638,15 @@ export const InventoryPage: React.FC = () => {
                           <button
                             onClick={() => setSelectedMedicine(med)}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-                            title="Inspect Batches"
+                            title="Inspect Batches & Ledger"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
                           <button
                             onClick={() => handleOpenAdjust(med)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 transition-colors"
-                            title="Adjust Stock"
+                            disabled={medBatches.length === 0}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 transition-colors disabled:opacity-40"
+                            title="Record Ledger Movement"
                           >
                             <SlidersHorizontal className="w-4 h-4" />
                           </button>
@@ -409,80 +661,78 @@ export const InventoryPage: React.FC = () => {
         </div>
       )}
 
-      {/* Batch Details Inspection Modal */}
+      {/* Batch & Ledger Inspection Modal */}
       {selectedMedicine && !isAdjustModalOpen && (
         <Modal
           isOpen={!!selectedMedicine}
           onClose={() => setSelectedMedicine(null)}
-          title={selectedMedicine.name}
-          subtitle={`Generic: ${selectedMedicine.genericName} • Category: ${selectedMedicine.category}`}
+          title={`${selectedMedicine.medicine_name}${
+            selectedMedicine.brand_name ? ` (${selectedMedicine.brand_name})` : ''
+          }`}
+          subtitle={`Generic: ${selectedMedicine.generic_name || 'N/A'} • Category: ${
+            selectedMedicine.category || 'Uncategorized'
+          }`}
           maxWidth="2xl"
           footer={
             <div className="flex items-center justify-between w-full">
               <span className="text-xs text-slate-500">
-                Supplier: <strong>{selectedMedicine.preferredSupplier}</strong>
+                Medicine ID #{selectedMedicine.id} • Unit: {selectedMedicine.unit}
               </span>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => {
-                    handleOpenAdjust(selectedMedicine)
-                  }}
-                  className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors"
+                  onClick={() => handleOpenAdjust(selectedMedicine)}
+                  disabled={selectedMedBatches.length === 0}
+                  className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-50"
                 >
-                  Adjust Physical Stock
+                  Post Ledger Movement
                 </button>
                 <button
-                  onClick={() => {
-                    setSelectedMedicine(null)
-                    setCurrentPage('purchase-recommendations')
-                  }}
-                  className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+                  onClick={() => setSelectedMedicine(null)}
+                  className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 transition-colors"
                 >
-                  Create Reorder PO
+                  Close
                 </button>
               </div>
             </div>
           }
         >
           <div className="space-y-4">
-            {/* Quick Metrics */}
             <div className="grid grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-100 text-xs">
               <div>
                 <span className="text-slate-400 text-[10px] uppercase font-bold">Total Stock</span>
                 <p className="text-base font-bold font-mono text-slate-900 mt-0.5">
-                  {selectedMedicine.totalStock} {selectedMedicine.unit.split(' ')[0]}
+                  {medicineStocks[selectedMedicine.id]?.total_stock ?? 0} {selectedMedicine.unit}
                 </p>
               </div>
               <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold">Daily Velocity</span>
+                <span className="text-slate-400 text-[10px] uppercase font-bold">Available</span>
+                <p className="text-base font-bold font-mono text-emerald-700 mt-0.5">
+                  {medicineStocks[selectedMedicine.id]?.available_stock ?? 0}
+                </p>
+              </div>
+              <div>
+                <span className="text-slate-400 text-[10px] uppercase font-bold">Expired Stock</span>
+                <p className="text-base font-bold font-mono text-rose-600 mt-0.5">
+                  {medicineStocks[selectedMedicine.id]?.expired_stock ?? 0}
+                </p>
+              </div>
+              <div>
+                <span className="text-slate-400 text-[10px] uppercase font-bold">Reorder Level</span>
                 <p className="text-base font-bold font-mono text-slate-900 mt-0.5">
-                  {selectedMedicine.dailyVelocity} / day
-                </p>
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold">Days of Supply</span>
-                <p className={`text-base font-bold font-mono mt-0.5 ${selectedMedicine.daysOfSupply <= 3 ? 'text-rose-600' : 'text-emerald-700'}`}>
-                  {selectedMedicine.daysOfSupply.toFixed(1)} days
-                </p>
-              </div>
-              <div>
-                <span className="text-slate-400 text-[10px] uppercase font-bold">Reorder Point</span>
-                <p className="text-base font-bold font-mono text-slate-900 mt-0.5">
-                  {selectedMedicine.reorderLevel} units
+                  {selectedMedicine.reorder_level}
                 </p>
               </div>
             </div>
 
-            {/* Batches Table */}
             <div>
               <h4 className="text-xs font-bold text-slate-900 mb-2 flex items-center gap-1.5">
                 <Boxes className="w-4 h-4 text-emerald-600" />
-                Active Batches in Pharmacy Dispensary ({getMedicineBatches(selectedMedicine.id).length})
+                Batches (FEFO Order • {selectedMedBatches.length})
               </h4>
 
-              {getMedicineBatches(selectedMedicine.id).length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
-                  No active batches recorded in dispensary. Please import purchase bill or adjust stock.
+              {selectedMedBatches.length === 0 ? (
+                <div className="p-5 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-100">
+                  No batches recorded yet. Register a batch or import a purchase CSV.
                 </div>
               ) : (
                 <div className="border border-slate-200 rounded-xl overflow-hidden text-xs">
@@ -490,54 +740,96 @@ export const InventoryPage: React.FC = () => {
                     <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                       <tr>
                         <th className="py-2.5 px-3">Batch #</th>
-                        <th className="py-2.5 px-3">Shelf Rack</th>
-                        <th className="py-2.5 px-3">Qty</th>
-                        <th className="py-2.5 px-3">Expiry Date</th>
+                        <th className="py-2.5 px-3">Rack</th>
+                        <th className="py-2.5 px-3">Stock / Recv</th>
+                        <th className="py-2.5 px-3">Expiry</th>
                         <th className="py-2.5 px-3">Status</th>
                         <th className="py-2.5 px-3">Cost / MRP</th>
-                        <th className="py-2.5 px-3">Distributor Return</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {getMedicineBatches(selectedMedicine.id).map((batch) => (
+                      {selectedMedBatches.map((batch) => (
                         <tr key={batch.id} className="hover:bg-slate-50/50">
                           <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
-                            {batch.batchNumber}
+                            {batch.batch_number}
                           </td>
-                          <td className="py-2.5 px-3 text-slate-600 flex items-center gap-1">
-                            <MapPin className="w-3 h-3 text-slate-400" />
-                            {batch.rackLocation}
+                          <td className="py-2.5 px-3 text-slate-600">
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3 h-3 text-slate-400" />
+                              {batch.storage_location || '—'}
+                            </span>
                           </td>
                           <td className="py-2.5 px-3 font-mono font-semibold text-slate-900">
-                            {batch.quantity}
+                            {batch.current_stock} / {batch.quantity_received}
                           </td>
                           <td className="py-2.5 px-3 font-mono">
-                            <span className={batch.daysToExpiry <= 30 ? 'text-rose-600 font-bold' : batch.daysToExpiry <= 60 ? 'text-amber-600 font-bold' : 'text-slate-700'}>
-                              {batch.expiryDate}
-                            </span>
-                            <span className="text-[10px] text-slate-400 block">
-                              {batch.daysToExpiry <= 0 ? 'Expired' : `${batch.daysToExpiry} days left`}
+                            <div>{batch.expiry_date}</div>
+                            <span className="text-[10px] text-slate-400">
+                              {batch.is_expired ? 'Expired' : `${batch.days_until_expiry}d left`}
                             </span>
                           </td>
                           <td className="py-2.5 px-3">
                             <Badge
-                              variant={batch.daysToExpiry <= 0 ? 'critical' : batch.daysToExpiry <= 60 ? 'warning' : 'success'}
+                              variant={
+                                batch.expiry_status === 'expired'
+                                  ? 'critical'
+                                  : batch.expiry_status === 'near_expiry'
+                                    ? 'warning'
+                                    : 'success'
+                              }
                               size="sm"
                             >
-                              {batch.daysToExpiry <= 0 ? 'Expired' : batch.daysToExpiry <= 60 ? 'Near Expiry' : 'Safe'}
+                              {batch.expiry_status}
                             </Badge>
                           </td>
                           <td className="py-2.5 px-3 font-mono">
-                            ₹{batch.unitCost} / ₹{batch.mrp}
+                            ₹{Number(batch.purchase_price).toFixed(2)} / ₹
+                            {Number(batch.mrp).toFixed(2)}
                           </td>
-                          <td className="py-2.5 px-3">
-                            {batch.returnEligible ? (
-                              <span className="text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded">
-                                Return Eligible
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-slate-400">Standard</span>
-                            )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <h4 className="text-xs font-bold text-slate-900 mb-2 flex items-center gap-1.5">
+                <History className="w-4 h-4 text-indigo-600" />
+                Recent Ledger Transactions ({selectedMedTxs.length})
+              </h4>
+              {selectedMedTxs.length === 0 ? (
+                <p className="text-xs text-slate-400">No ledger movements recorded yet.</p>
+              ) : (
+                <div className="border border-slate-200 rounded-xl overflow-hidden text-xs">
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
+                      <tr>
+                        <th className="py-2 px-3">Type</th>
+                        <th className="py-2 px-3">Batch</th>
+                        <th className="py-2 px-3">Delta</th>
+                        <th className="py-2 px-3">Before → After</th>
+                        <th className="py-2 px-3">Reference</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-mono">
+                      {selectedMedTxs.map((tx) => (
+                        <tr key={tx.id}>
+                          <td className="py-2 px-3 font-sans font-bold">{tx.transaction_type}</td>
+                          <td className="py-2 px-3">{tx.batch_number || `#${tx.batch_id}`}</td>
+                          <td
+                            className={`py-2 px-3 font-bold ${
+                              tx.stock_delta >= 0 ? 'text-emerald-700' : 'text-rose-600'
+                            }`}
+                          >
+                            {tx.stock_delta >= 0 ? `+${tx.stock_delta}` : tx.stock_delta}
+                          </td>
+                          <td className="py-2 px-3">
+                            {tx.stock_before} → {tx.stock_after}
+                          </td>
+                          <td className="py-2 px-3 font-sans text-slate-500">
+                            {tx.reference_type ? `${tx.reference_type} #${tx.reference_id || ''}` : tx.notes || '—'}
                           </td>
                         </tr>
                       ))}
@@ -550,68 +842,311 @@ export const InventoryPage: React.FC = () => {
         </Modal>
       )}
 
-      {/* Stock Adjustment Modal */}
+      {/* Post Ledger Movement Modal */}
       {selectedMedicine && isAdjustModalOpen && (
         <Modal
           isOpen={isAdjustModalOpen}
           onClose={() => setIsAdjustModalOpen(false)}
-          title={`Adjust Physical Stock: ${selectedMedicine.name}`}
-          subtitle="Update on-hand count following physical dispensary stock verification"
+          title={`Record Ledger Movement: ${selectedMedicine.medicine_name}`}
+          subtitle="Updates batch stock atomically via POST /api/transactions"
           maxWidth="md"
           footer={
             <div className="flex items-center justify-end gap-2 w-full">
               <button
                 onClick={() => setIsAdjustModalOpen(false)}
-                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
               >
                 Cancel
               </button>
               <button
-                onClick={handleSaveAdjustment}
-                className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-colors"
+                onClick={() => void handleSaveLedgerMovement()}
+                disabled={isSubmittingTx}
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
               >
-                Save Adjustment
+                {isSubmittingTx ? 'Posting...' : 'Submit Ledger Entry'}
               </button>
             </div>
           }
         >
           <div className="space-y-4 text-xs">
-            <div>
-              <label className="block text-slate-600 font-semibold mb-1">
-                Verified Physical Stock Quantity ({selectedMedicine.unit})
-              </label>
-              <input
-                type="number"
-                min="0"
-                value={adjustQty}
-                onChange={(e) => setAdjustQty(Math.max(0, parseInt(e.target.value) || 0))}
-                className="w-full px-3 py-2 text-sm font-mono font-bold rounded-xl border border-slate-200 focus:outline-hidden focus:border-emerald-600"
-              />
-              <span className="text-[11px] text-slate-400 mt-1 block">
-                Current system ledger count: {selectedMedicine.totalStock} units
-              </span>
-            </div>
+            {modalError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800">
+                {modalError}
+              </div>
+            )}
 
             <div>
-              <label className="block text-slate-600 font-semibold mb-1">
-                Reason for Adjustment
-              </label>
+              <label className="block text-slate-600 font-semibold mb-1">Target Batch</label>
               <select
-                value={adjustReason}
-                onChange={(e) => setAdjustReason(e.target.value)}
-                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-hidden focus:border-emerald-600 bg-white"
+                value={adjustBatchId}
+                onChange={(e) => setAdjustBatchId(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-mono"
               >
-                <option value="Physical audit variance">Physical audit variance</option>
-                <option value="Damaged / broken container">Damaged / broken container</option>
-                <option value="Customer return unbilled">Customer return unbilled</option>
-                <option value="Distributor sample addition">Distributor sample addition</option>
+                {selectedMedBatches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.batch_number} (Stock: {b.current_stock}, Exp: {b.expiry_date})
+                  </option>
+                ))}
               </select>
             </div>
 
-            <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
-              <strong>Audit Notice:</strong> Adjustments in MedStock AI are tracked against Marg ERP synchronization timestamps. Ensure physical counts match counter registers.
+            <div>
+              <label className="block text-slate-600 font-semibold mb-1">Transaction Type</label>
+              <select
+                value={adjustType}
+                onChange={(e) => setAdjustType(e.target.value as TransactionType)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-semibold"
+              >
+                <option value="ADJUSTMENT">ADJUSTMENT (Signed +N or -N)</option>
+                <option value="PURCHASE">PURCHASE (+N stock in)</option>
+                <option value="EXPIRY">EXPIRY (-N expired write-off)</option>
+                <option value="RETURN">RETURN (+N customer restock)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-slate-600 font-semibold mb-1">
+                Quantity {adjustType === 'ADJUSTMENT' ? '(Signed non-zero)' : '(Positive integer > 0)'}
+              </label>
+              <input
+                type="number"
+                value={adjustQty}
+                onChange={(e) => setAdjustQty(parseInt(e.target.value, 10) || 0)}
+                className="w-full px-3 py-2 text-sm font-mono font-bold rounded-xl border border-slate-200"
+              />
+            </div>
+
+            <div>
+              <label className="block text-slate-600 font-semibold mb-1">Notes / Audit Reason</label>
+              <input
+                type="text"
+                value={adjustNotes}
+                onChange={(e) => setAdjustNotes(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200"
+              />
             </div>
           </div>
+        </Modal>
+      )}
+
+      {/* Add Medicine Modal */}
+      {isAddMedOpen && (
+        <Modal
+          isOpen={isAddMedOpen}
+          onClose={() => setIsAddMedOpen(false)}
+          title="Add Medicine to Master Catalog"
+          subtitle="Creates a Medicine record via POST /api/medicines"
+          maxWidth="md"
+          footer={
+            <div className="flex justify-end gap-2 w-full">
+              <button
+                type="button"
+                onClick={() => setIsAddMedOpen(false)}
+                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="add-medicine-form"
+                disabled={isCreatingMed}
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
+              >
+                {isCreatingMed ? 'Saving...' : 'Create Medicine'}
+              </button>
+            </div>
+          }
+        >
+          <form id="add-medicine-form" onSubmit={handleCreateMedicine} className="space-y-3 text-xs">
+            {modalError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800">
+                {modalError}
+              </div>
+            )}
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Medicine Name *</label>
+              <input
+                required
+                value={newMedName}
+                onChange={(e) => setNewMedName(e.target.value)}
+                placeholder="e.g. Paracetamol 650mg"
+                className="w-full px-3 py-2 rounded-xl border border-slate-200"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Brand Name</label>
+                <input
+                  value={newBrandName}
+                  onChange={(e) => setNewBrandName(e.target.value)}
+                  placeholder="e.g. Dolo 650"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Generic Salt</label>
+                <input
+                  value={newGenericName}
+                  onChange={(e) => setNewGenericName(e.target.value)}
+                  placeholder="e.g. Paracetamol"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Category</label>
+                <input
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Unit *</label>
+                <input
+                  required
+                  value={newUnit}
+                  onChange={(e) => setNewUnit(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Reorder Level</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newReorderLevel}
+                  onChange={(e) => setNewReorderLevel(parseInt(e.target.value, 10) || 0)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                />
+              </div>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Register Batch Modal */}
+      {isAddBatchOpen && (
+        <Modal
+          isOpen={isAddBatchOpen}
+          onClose={() => setIsAddBatchOpen(false)}
+          title="Register New Inventory Batch"
+          subtitle="Creates batch and opening PURCHASE ledger entry via POST /api/batches"
+          maxWidth="md"
+          footer={
+            <div className="flex justify-end gap-2 w-full">
+              <button
+                type="button"
+                onClick={() => setIsAddBatchOpen(false)}
+                className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="add-batch-form"
+                disabled={isCreatingBatch}
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
+              >
+                {isCreatingBatch ? 'Registering...' : 'Register Batch'}
+              </button>
+            </div>
+          }
+        >
+          <form id="add-batch-form" onSubmit={handleCreateBatch} className="space-y-3 text-xs">
+            {modalError && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800">
+                {modalError}
+              </div>
+            )}
+            <div>
+              <label className="block font-semibold text-slate-600 mb-1">Medicine *</label>
+              <select
+                value={batchMedId}
+                onChange={(e) => setBatchMedId(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"
+              >
+                {medicines.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.medicine_name} {m.brand_name ? `(${m.brand_name})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Batch Number *</label>
+                <input
+                  required
+                  value={batchNumber}
+                  onChange={(e) => setBatchNumber(e.target.value)}
+                  placeholder="e.g. DOLO-2026-01"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Expiry Date *</label>
+                <input
+                  required
+                  type="date"
+                  value={batchExpiry}
+                  onChange={(e) => setBatchExpiry(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Quantity *</label>
+                <input
+                  required
+                  type="number"
+                  min={0}
+                  value={batchQty}
+                  onChange={(e) => setBatchQty(parseInt(e.target.value, 10) || 0)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Purchase Price *</label>
+                <input
+                  required
+                  value={batchCost}
+                  onChange={(e) => setBatchCost(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">MRP *</label>
+                <input
+                  required
+                  value={batchMrp}
+                  onChange={(e) => setBatchMrp(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Supplier</label>
+                <input
+                  value={batchSupplier}
+                  onChange={(e) => setBatchSupplier(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">Rack Location</label>
+                <input
+                  value={batchRack}
+                  onChange={(e) => setBatchRack(e.target.value)}
+                  placeholder="Rack A-01"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200"
+                />
+              </div>
+            </div>
+          </form>
         </Modal>
       )}
     </div>

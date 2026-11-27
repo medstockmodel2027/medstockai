@@ -64,7 +64,7 @@ const MainAppLayout: React.FC = () => {
 
           {/* Footer note */}
           <footer className="px-6 py-4 border-t border-slate-200/60 text-center text-xs text-slate-400 bg-white/60">
-            MedStock AI — Type C Retail Pharmacy Operations Dashboard (Phase 1 Frontend Prototype) • Mock Data Engine
+            MedStock AI — Type C Retail Pharmacy Operations • FastAPI + MySQL Connected Backend
           </footer>
         </div>
       </div>

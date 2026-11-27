@@ -1,0 +1,3 @@
+invoice_number,invoice_date,medicine_name,brand_name,quantity,selling_price,discount,gst_percent,customer_reference,import_source,status
+POS-2026-5001,2026-11-27 10:15:00,Paracetamol 650mg,Dolo 650,2,32.00,0.00,12.00,WALKIN-01,MARG_POS_1,COMPLETED
+POS-2026-5001,2026-11-27 10:15:00,Amoxicillin 500mg,Mox 500,1,95.00,5.00,12.00,WALKIN-01,MARG_POS_1,COMPLETED

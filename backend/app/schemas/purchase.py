@@ -22,6 +22,7 @@ class PurchaseImportLineInput(BaseModel):
     purchase_price: Decimal = Field(..., ge=Decimal("0.00"))
     mrp: Decimal = Field(..., ge=Decimal("0.00"))
     gst_percent: Decimal = Field(Decimal("0.00"), ge=Decimal("0.00"), le=Decimal("100.00"))
+    expected_line_amount: Optional[Decimal] = Field(None, ge=Decimal("0.00"))
 
     @field_validator("batch_number", mode="before")
     @classmethod
@@ -43,6 +44,11 @@ class PurchaseImportLineInput(BaseModel):
     def normalize_decimals(cls, v: Decimal) -> Decimal:
         return _quantize_money(v)
 
+    @field_validator("expected_line_amount", mode="after")
+    @classmethod
+    def normalize_expected_line_amount(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        return _quantize_money(v) if v is not None else None
+
     @model_validator(mode="after")
     def validate_medicine_reference(self) -> "PurchaseImportLineInput":
         if self.medicine_id is None and not self.medicine_name:
@@ -60,7 +66,13 @@ class PurchaseImportConfirmRequest(BaseModel):
     file_checksum: Optional[str] = Field(None, max_length=64)
     source_filename: Optional[str] = Field(None, max_length=255)
     notes: Optional[str] = Field(None, max_length=1000)
+    expected_total_amount: Optional[Decimal] = Field(None, ge=Decimal("0.00"))
     lines: List[PurchaseImportLineInput] = Field(..., min_length=1)
+
+    @field_validator("expected_total_amount", mode="after")
+    @classmethod
+    def normalize_expected_total(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        return _quantize_money(v) if v is not None else None
 
     @field_validator("supplier_name", "invoice_number", mode="before")
     @classmethod

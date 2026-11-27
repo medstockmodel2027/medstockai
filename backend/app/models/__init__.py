@@ -3,6 +3,12 @@ from app.models.medicine import Medicine
 from app.models.batch import Batch
 from app.models.inventory_transaction import InventoryTransaction, TransactionType
 from app.models.purchase import ImportStatus, PurchaseInvoice, PurchaseInvoiceLine
+from app.models.sales import (
+    SalesBatchAllocation,
+    SalesImportStatus,
+    SalesInvoice,
+    SalesInvoiceLine,
+)
 
 __all__ = [
     "Medicine",
@@ -12,5 +18,9 @@ __all__ = [
     "ImportStatus",
     "PurchaseInvoice",
     "PurchaseInvoiceLine",
+    "SalesImportStatus",
+    "SalesInvoice",
+    "SalesInvoiceLine",
+    "SalesBatchAllocation",
 ]
 

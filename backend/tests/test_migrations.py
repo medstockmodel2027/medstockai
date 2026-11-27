@@ -36,6 +36,9 @@ def test_alembic_clean_upgrade_to_head(alembic_config_for_test):
         assert "inventory_transactions" in tables
         assert "purchase_invoices" in tables
         assert "purchase_invoice_lines" in tables
+        assert "sales_invoices" in tables
+        assert "sales_invoice_lines" in tables
+        assert "sales_batch_allocations" in tables
         assert "alembic_version" in tables
 
         # Verify medicines columns
@@ -101,6 +104,51 @@ def test_alembic_clean_upgrade_to_head(alembic_config_for_test):
             "created_at",
         ]:
             assert expected_col in pil_cols
+
+        # Verify sales_invoices, sales_invoice_lines, and sales_batch_allocations columns
+        si_cols = [c["name"] for c in inspector.get_columns("sales_invoices")]
+        for expected_col in [
+            "id",
+            "invoice_number",
+            "canonical_invoice_key",
+            "invoice_datetime",
+            "customer_reference",
+            "total_amount",
+            "tax_amount",
+            "discount_amount",
+            "import_source",
+            "import_status",
+            "idempotency_key",
+            "cancelled_at",
+            "reversal_idempotency_key",
+            "created_at",
+        ]:
+            assert expected_col in si_cols
+
+        sil_cols = [c["name"] for c in inspector.get_columns("sales_invoice_lines")]
+        for expected_col in [
+            "id",
+            "sales_invoice_id",
+            "line_number",
+            "medicine_id",
+            "quantity_sold",
+            "unit_selling_price",
+            "discount",
+            "gst_percent",
+            "tax_amount",
+            "total_line_amount",
+        ]:
+            assert expected_col in sil_cols
+
+        sba_cols = [c["name"] for c in inspector.get_columns("sales_batch_allocations")]
+        for expected_col in [
+            "id",
+            "sales_invoice_line_id",
+            "batch_id",
+            "inventory_transaction_id",
+            "quantity_allocated",
+        ]:
+            assert expected_col in sba_cols
 
 
 def test_alembic_upgrade_existing_database_with_backfill(alembic_config_for_test):

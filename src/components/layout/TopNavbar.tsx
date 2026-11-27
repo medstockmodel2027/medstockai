@@ -16,8 +16,8 @@ export const TopNavbar: React.FC = () => {
     pharmacyProfile,
     notifications,
     setIsGlobalSearchOpen,
-    triggerSalesSync,
-    isSyncingSales,
+    refreshAllData,
+    isRefreshing,
     markNotificationRead,
     markAllNotificationsRead,
     setCurrentPage,
@@ -98,14 +98,14 @@ export const TopNavbar: React.FC = () => {
 
         {/* Sync Trigger Button */}
         <button
-          onClick={() => triggerSalesSync()}
-          disabled={isSyncingSales}
+          onClick={() => void refreshAllData(false)}
+          disabled={isRefreshing}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100/80 transition-colors disabled:opacity-50"
-          title="Simulate sales bill import from Marg ERP"
+          title="Refresh live data from FastAPI backend"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${isSyncingSales ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
           <span className="hidden sm:inline">
-            {isSyncingSales ? 'Syncing...' : 'Sync POS'}
+            {isRefreshing ? 'Syncing...' : 'Refresh Data'}
           </span>
         </button>
 

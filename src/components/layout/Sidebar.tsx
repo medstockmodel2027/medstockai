@@ -34,7 +34,12 @@ export const Sidebar: React.FC = () => {
     lowStockCount,
     nearExpiryBatchesCount,
     recommendations,
+    apiHealth,
+    dbHealth,
+    apiError,
   } = useApp()
+
+  const isBackendHealthy = Boolean(apiHealth && dbHealth?.connected && !apiError)
 
   const pendingRecommendationsCount = recommendations.filter(
     (r) => r.status === 'PENDING' && (r.urgency === 'CRITICAL' || r.urgency === 'HIGH')
@@ -192,26 +197,43 @@ export const Sidebar: React.FC = () => {
         })}
       </div>
 
-      {/* Marg ERP Sync Status Card */}
+      {/* Backend Connection Status Card */}
       <div className="p-3 border-t border-slate-100">
         {!sidebarCollapsed ? (
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
             <div className="flex items-center justify-between mb-1.5">
               <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
-                <Radio className="w-3.5 h-3.5 text-emerald-500 animate-pulse" />
-                Marg ERP 9+
+                <Radio
+                  className={`w-3.5 h-3.5 ${
+                    isBackendHealthy ? 'text-emerald-500 animate-pulse' : 'text-rose-500'
+                  }`}
+                />
+                FastAPI + MySQL
               </span>
-              <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100/70 px-1.5 py-0.5 rounded">
-                Simulated Feed
+              <span
+                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                  isBackendHealthy
+                    ? 'text-emerald-700 bg-emerald-100/70'
+                    : 'text-rose-700 bg-rose-100/80'
+                }`}
+              >
+                {isBackendHealthy ? 'Connected' : 'Offline'}
               </span>
             </div>
             <p className="text-[11px] text-slate-500 leading-tight">
-              Counter 1 & 2 POS synced (Simulated).
+              {isBackendHealthy
+                ? `DB: ${dbHealth?.database} (${dbHealth?.host})`
+                : 'Check Settings for backend diagnostics.'}
             </p>
           </div>
         ) : (
-          <div className="flex justify-center p-2 text-slate-400" title="Marg ERP 9+ Connected">
-            <Database className="w-4 h-4 text-emerald-500" />
+          <div
+            className="flex justify-center p-2 text-slate-400"
+            title={isBackendHealthy ? 'FastAPI + MySQL Connected' : 'Backend Disconnected'}
+          >
+            <Database
+              className={`w-4 h-4 ${isBackendHealthy ? 'text-emerald-500' : 'text-rose-500'}`}
+            />
           </div>
         )}
       </div>

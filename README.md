@@ -77,14 +77,17 @@ MedStock AI is an intelligent inventory forecasting, stockout risk mitigation, a
 - Python 3.10+ (Python 3.12 verified)
 - MySQL 8.0 Server (running locally on port 3306)
 
-### 1. Frontend Setup & Execution
-```bash
+### 1. Frontend Setup & Execution (Phase 3 — FastAPI Connected)
+```powershell
 # Install frontend dependencies
 npm install
 
-# Start Vite development server
+# Configure API base URL (optional in dev; defaults to http://localhost:8000)
+cp .env.example .env
+
+# Start Vite development server (keep FastAPI running on port 8000)
 npm run dev
-# Accessible at: http://127.0.0.1:5173/
+# Accessible at: http://localhost:5173/
 
 # Verify production build
 npm run build
@@ -111,29 +114,32 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 # Interactive Swagger Docs: http://127.0.0.1:8000/docs
 # API Health Check: http://127.0.0.1:8000/api/health
 # MySQL Database Health Check: http://127.0.0.1:8000/api/health/db
-# Batch API: http://127.0.0.1:8000/api/batches
+# Medicine & Batch APIs: http://127.0.0.1:8000/api/medicines | /api/batches
+# Ledger & Import APIs: /api/transactions | /api/purchases | /api/sales
 ```
 
 ### 3. Running Database Migrations (Alembic)
 ```powershell
-powershell -Command "`$env:PYTHONPATH='backend'; .\backend\venv\Scripts\python.exe -m alembic upgrade head"
+$env:PYTHONPATH="backend"
+.\backend\venv\Scripts\python.exe -m alembic -c backend/alembic.ini upgrade head
 ```
 
 ### 4. Running Backend Automated Tests
 ```powershell
-powershell -Command "`$env:PYTHONPATH='backend'; .\backend\venv\Scripts\python.exe -m pytest backend/tests -v"
+$env:PYTHONPATH="backend"
+.\backend\venv\Scripts\python.exe -m pytest backend/tests -v
 ```
 
 > **Testing & Database Isolation:**
-> - **Isolated SQLite In-Memory Database:** All 39 automated backend tests (`backend/tests/`) run using an in-memory SQLite database (`sqlite:///:memory:`) with SQLAlchemy `StaticPool`. This ensures tests run deterministically and fast without touching or mutating live databases.
+> - **Isolated SQLite In-Memory Database:** All 70 automated backend tests (`backend/tests/`) run using an in-memory SQLite database (`sqlite:///:memory:`) with SQLAlchemy `StaticPool`. This ensures tests run deterministically and fast without touching or mutating live databases.
 > - **Live MySQL Database Health Probe:** The `GET /api/health/db` endpoint probes the real configured local MySQL server (`127.0.0.1:3306`). If credentials are not yet configured in `backend/.env`, it safely returns status `degraded` without crashing.
 
 ---
 
 ## 🔒 Reliability & Hardening Protections
 - **Medicine & Batch PATCH Validation:** Rejects explicit `null` values on non-nullable fields (`medicine_name`, `unit`, `reorder_level`, `is_active`, `expiry_date`, `purchase_price`, `mrp`) with HTTP `422 Unprocessable Entity` while preserving legitimate partial updates. Allows setting optional fields (`brand_name`, `generic_name`, `category`, `supplier_name`, `storage_location`) to `null`.
-- **Database-Level Duplicate Protection:** Enforces uniqueness across both MySQL and SQLite using normalized `canonical_key` (`<clean_name>||<clean_brand>`) and `canonical_batch_key` (`<medicine_id>||<clean_batch>`) indexes, preventing duplicate inserts without data deletion or overwrites.
-- **Stock Immutability:** Batch `current_stock` and `quantity_received` are protected against arbitrary changes via PATCH; movements are reserved for the inventory transaction ledger.
+- **Database-Level Duplicate Protection:** Enforces uniqueness across both MySQL and SQLite using normalized `canonical_key` (`<clean_name>||<clean_brand>`), `canonical_batch_key` (`<medicine_id>||<clean_batch>`), and invoice canonical/idempotency keys, preventing duplicate inserts without data deletion or overwrites.
+- **Stock Immutability:** Batch `current_stock` and `quantity_received` are protected against arbitrary changes via PATCH; all movements are recorded atomically through the append-only Inventory Transaction Ledger (`/api/transactions`).
 - **Safe Exception Handling:** API clients receive a generic `{"detail": "Internal server error. Please try again later."}` on unhandled 500 errors, while full diagnostic error logs sanitize and mask database passwords and connection URIs.
 
 ---
@@ -142,5 +148,9 @@ powershell -Command "`$env:PYTHONPATH='backend'; .\backend\venv\Scripts\python.e
 - **Phase 1 (Frontend):** Type C Pharmacy Dashboard with interactive mock data engine, full inventory ledger tracking, and Recharts analytics.
 - **Phase 2, Step 1 (Backend Foundation - MySQL):** FastAPI service with SQLAlchemy 2.x and PyMySQL connection pooling, CORS allowlist for Vite frontend, Pydantic schemas, password-sanitized error handling, `GET /api/health` for API health, and `GET /api/health/db` for live local MySQL probe diagnostics.
 - **Phase 2, Step 2 (Medicine Master API):** Full CRUD REST API (`/api/medicines`) backed by SQLAlchemy `Medicine` model, Pydantic validation schemas, pagination, multi-field search, duplicate name/brand conflict prevention, and soft-deactivation.
-- **Phase 2, Step 3 (Batch & Expiry Management API):** Full REST API (`/api/batches`) for stock shipment registration, FEFO sorted listing, dynamic shelf-life analytics (`days_until_expiry`, `is_expired`, `expiry_status`), stock protection, and Alembic database migration revisions (0001, 0002, 0003).
+- **Phase 2, Step 3 (Batch & Expiry Management API):** Full REST API (`/api/batches`) for stock shipment registration, FEFO sorted listing, dynamic shelf-life analytics (`days_until_expiry`, `is_expired`, `expiry_status`), stock protection, and Alembic database migration revisions (`0001`–`0003`).
+- **Phase 2, Step 4 (Inventory Transaction Ledger):** Append-only ledger (`/api/transactions`, plus `/api/medicines/{id}/stock` and `/api/batches/{id}/stock`) with `PURCHASE`, `SALE`, `ADJUSTMENT`, `RETURN`, and `EXPIRY` movements, row-level locking, idempotency protection, atomic batch stock updates, and migration `0004_inventory_transactions`.
+- **Phase 2, Step 5 (Purchase Invoice CSV Import):** Two-stage UTF-8 CSV preview & atomic import (`/api/purchases/import/preview`, `/api/purchases/import/confirm`, `/api/purchases/import/template`, `/api/purchases/import/sample`) handling free scheme quantities, `Decimal` totals, ledger integration, and migration `0005_purchase_invoices`.
+- **Phase 2, Step 6 (Sales / POS CSV Import):** Two-stage UTF-8 POS CSV preview & atomic import (`/api/sales/import/preview`, `/api/sales/import/confirm`, `/api/sales/import/template`, `/api/sales/import/sample`) with FEFO batch allocation, expired-batch exclusion, cancelled bill handling, compensating `SALE_CANCELLATION` reversals (`/api/sales/{id}/cancel`), customer `RETURN` tracking (`/api/sales/{id}/return`), and migration `0006_sales_invoices`.
+- **Phase 3 (Frontend–Backend Integration):** Centralized environment-configured API service (`src/services/api.ts`, `VITE_API_BASE_URL` defaulting to `http://localhost:8000` in development) connecting Dashboard, Inventory, Purchase Imports, Sales Imports, Risk Center, and Settings directly to FastAPI + MySQL with loading, error, and empty states while leaving Demand Forecast and Purchase Recommendations as Phase 1 previews.
 

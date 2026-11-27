@@ -8,6 +8,7 @@ export const GlobalSearchModal: React.FC = () => {
     isGlobalSearchOpen,
     setIsGlobalSearchOpen,
     medicines,
+    medicineStocks,
     batches,
     purchaseInvoices,
     setCurrentPage,
@@ -44,28 +45,35 @@ export const GlobalSearchModal: React.FC = () => {
   const cleanQuery = query.toLowerCase().trim()
 
   const matchedMedicines = cleanQuery
-    ? medicines.filter(
-        (m) =>
-          m.name.toLowerCase().includes(cleanQuery) ||
-          m.genericName.toLowerCase().includes(cleanQuery) ||
-          m.category.toLowerCase().includes(cleanQuery)
-      ).slice(0, 5)
+    ? medicines
+        .filter(
+          (m) =>
+            m.medicine_name.toLowerCase().includes(cleanQuery) ||
+            (m.brand_name || '').toLowerCase().includes(cleanQuery) ||
+            (m.generic_name || '').toLowerCase().includes(cleanQuery) ||
+            (m.category || '').toLowerCase().includes(cleanQuery)
+        )
+        .slice(0, 5)
     : medicines.slice(0, 4)
 
   const matchedBatches = cleanQuery
-    ? batches.filter(
-        (b) =>
-          b.batchNumber.toLowerCase().includes(cleanQuery) ||
-          b.medicineName.toLowerCase().includes(cleanQuery)
-      ).slice(0, 4)
+    ? batches
+        .filter(
+          (b) =>
+            b.batch_number.toLowerCase().includes(cleanQuery) ||
+            (b.medicine_name || '').toLowerCase().includes(cleanQuery)
+        )
+        .slice(0, 4)
     : []
 
   const matchedInvoices = cleanQuery
-    ? purchaseInvoices.filter(
-        (inv) =>
-          inv.invoiceNumber.toLowerCase().includes(cleanQuery) ||
-          inv.distributorName.toLowerCase().includes(cleanQuery)
-      ).slice(0, 3)
+    ? purchaseInvoices
+        .filter(
+          (inv) =>
+            inv.supplier_invoice_number.toLowerCase().includes(cleanQuery) ||
+            inv.supplier_name.toLowerCase().includes(cleanQuery)
+        )
+        .slice(0, 3)
     : []
 
   const handleSelectMedicine = (name: string) => {
@@ -87,7 +95,6 @@ export const GlobalSearchModal: React.FC = () => {
       />
 
       <div className="relative bg-white rounded-2xl shadow-2xl border border-slate-200/90 w-full max-w-xl z-10 overflow-hidden">
-        {/* Search Input */}
         <div className="flex items-center px-4 py-3.5 border-b border-slate-100 gap-3">
           <Search className="w-5 h-5 text-slate-400 shrink-0" />
           <input
@@ -99,10 +106,7 @@ export const GlobalSearchModal: React.FC = () => {
             className="w-full text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-hidden bg-transparent"
           />
           {query ? (
-            <button
-              onClick={() => setQuery('')}
-              className="text-slate-400 hover:text-slate-600 p-1"
-            >
+            <button onClick={() => setQuery('')} className="text-slate-400 hover:text-slate-600 p-1">
               <X className="w-4 h-4" />
             </button>
           ) : (
@@ -112,9 +116,7 @@ export const GlobalSearchModal: React.FC = () => {
           )}
         </div>
 
-        {/* Results */}
         <div className="max-h-[60vh] overflow-y-auto p-3 space-y-4">
-          {/* Quick Page Jump */}
           {!query && (
             <div>
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 mb-1.5">
@@ -124,10 +126,10 @@ export const GlobalSearchModal: React.FC = () => {
                 {[
                   { name: 'Dashboard Analytics', page: 'dashboard' as NavigationPage },
                   { name: 'Master Inventory', page: 'inventory' as NavigationPage },
-                  { name: 'Demand Forecast Model', page: 'demand-forecast' as NavigationPage },
-                  { name: 'Purchase Recommendations', page: 'purchase-recommendations' as NavigationPage },
+                  { name: 'Purchase CSV Imports', page: 'purchase-imports' as NavigationPage },
+                  { name: 'Sales / POS CSV Imports', page: 'sales-imports' as NavigationPage },
                   { name: 'Risk & Expiry Center', page: 'risk-center' as NavigationPage },
-                  { name: 'Purchase Bill Imports', page: 'purchase-imports' as NavigationPage },
+                  { name: 'Settings & DB Status', page: 'settings' as NavigationPage },
                 ].map((item) => (
                   <button
                     key={item.page}
@@ -142,7 +144,6 @@ export const GlobalSearchModal: React.FC = () => {
             </div>
           )}
 
-          {/* Medicines */}
           {matchedMedicines.length > 0 && (
             <div>
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 mb-1.5 flex items-center justify-between">
@@ -153,7 +154,7 @@ export const GlobalSearchModal: React.FC = () => {
                 {matchedMedicines.map((med) => (
                   <div
                     key={med.id}
-                    onClick={() => handleSelectMedicine(med.name)}
+                    onClick={() => handleSelectMedicine(med.medicine_name)}
                     className="flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-50 cursor-pointer border border-transparent hover:border-slate-200 transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -162,18 +163,19 @@ export const GlobalSearchModal: React.FC = () => {
                       </div>
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-slate-900 truncate">
-                          {med.name}
+                          {med.medicine_name}
+                          {med.brand_name ? ` (${med.brand_name})` : ''}
                         </div>
                         <div className="text-[11px] text-slate-500 truncate">
-                          {med.genericName}
+                          {med.generic_name || 'No generic salt recorded'}
                         </div>
                       </div>
                     </div>
                     <div className="text-right shrink-0">
                       <div className="text-xs font-bold font-mono text-slate-800">
-                        {med.totalStock} {med.unit.split(' ')[0]}
+                        {medicineStocks[med.id]?.total_stock ?? 0} {med.unit}
                       </div>
-                      <div className="text-[10px] text-slate-500">{med.category}</div>
+                      <div className="text-[10px] text-slate-500">{med.category || 'Uncategorized'}</div>
                     </div>
                   </div>
                 ))}
@@ -181,7 +183,6 @@ export const GlobalSearchModal: React.FC = () => {
             </div>
           )}
 
-          {/* Batches */}
           {matchedBatches.length > 0 && (
             <div>
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 mb-1.5">
@@ -200,14 +201,14 @@ export const GlobalSearchModal: React.FC = () => {
                       </div>
                       <div>
                         <div className="text-xs font-bold font-mono text-slate-900">
-                          {b.batchNumber}
+                          {b.batch_number}
                         </div>
-                        <div className="text-[11px] text-slate-500">{b.medicineName}</div>
+                        <div className="text-[11px] text-slate-500">{b.medicine_name}</div>
                       </div>
                     </div>
                     <div className="text-right">
                       <span className="text-xs font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                        Exp: {b.expiryDate}
+                        Exp: {b.expiry_date}
                       </span>
                     </div>
                   </div>
@@ -216,7 +217,6 @@ export const GlobalSearchModal: React.FC = () => {
             </div>
           )}
 
-          {/* Invoices */}
           {matchedInvoices.length > 0 && (
             <div>
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 mb-1.5">
@@ -235,16 +235,16 @@ export const GlobalSearchModal: React.FC = () => {
                       </div>
                       <div>
                         <div className="text-xs font-bold text-slate-900 font-mono">
-                          {inv.invoiceNumber}
+                          {inv.supplier_invoice_number}
                         </div>
-                        <div className="text-[11px] text-slate-500">{inv.distributorName}</div>
+                        <div className="text-[11px] text-slate-500">{inv.supplier_name}</div>
                       </div>
                     </div>
                     <div className="text-right">
                       <div className="text-xs font-bold text-slate-900 font-mono">
-                        ₹{inv.totalAmount.toLocaleString('en-IN')}
+                        ₹{Number(inv.total_invoice_amount).toLocaleString('en-IN')}
                       </div>
-                      <div className="text-[10px] text-slate-400">{inv.invoiceDate}</div>
+                      <div className="text-[10px] text-slate-400">{inv.invoice_date}</div>
                     </div>
                   </div>
                 ))}
@@ -252,17 +252,23 @@ export const GlobalSearchModal: React.FC = () => {
             </div>
           )}
 
-          {query && matchedMedicines.length === 0 && matchedBatches.length === 0 && matchedInvoices.length === 0 && (
-            <div className="text-center py-8 text-slate-500 text-xs">
-              No medicines, batches, or invoices matching &quot;{query}&quot; found.
-            </div>
-          )}
+          {query &&
+            matchedMedicines.length === 0 &&
+            matchedBatches.length === 0 &&
+            matchedInvoices.length === 0 && (
+              <div className="text-center py-8 text-slate-500 text-xs">
+                No medicines, batches, or invoices matching &quot;{query}&quot; found.
+              </div>
+            )}
         </div>
 
-        {/* Footer */}
         <div className="px-4 py-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-          <span>Use <strong>↑</strong> <strong>↓</strong> to navigate</span>
-          <span>Press <strong>ESC</strong> to dismiss</span>
+          <span>
+            Use <strong>↑</strong> <strong>↓</strong> to navigate
+          </span>
+          <span>
+            Press <strong>ESC</strong> to dismiss
+          </span>
         </div>
       </div>
     </div>

@@ -792,6 +792,11 @@ def confirm_purchase_import(
 
             total_units = line.quantity + line.free_quantity
             line_amount = compute_line_amount(line.quantity, line.purchase_price, line.gst_percent)
+            if line.expected_line_amount is not None and line_amount != line.expected_line_amount:
+                raise PurchaseImportValidationError(
+                    f"Line {line_num}: expected_line_amount ({line.expected_line_amount}) does not match "
+                    f"computed line_amount ({line_amount})."
+                )
             running_total += line_amount
 
             # Look up or create target batch (with row lock when existing)
@@ -854,9 +859,15 @@ def confirm_purchase_import(
                 commit=False,
             )
 
-        invoice.total_invoice_amount = running_total.quantize(
+        computed_total = running_total.quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
+        if payload.expected_total_amount is not None and computed_total != payload.expected_total_amount:
+            raise PurchaseImportValidationError(
+                f"expected_total_amount ({payload.expected_total_amount}) does not match "
+                f"computed total_invoice_amount ({computed_total})."
+            )
+        invoice.total_invoice_amount = computed_total
         db.commit()
 
         loaded = (

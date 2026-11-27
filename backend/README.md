@@ -26,7 +26,8 @@ backend/
 │       ├── 0002_add_canonical_key_to_medicines.py
 │       ├── 0003_create_batches_table.py
 │       ├── 0004_create_inventory_transactions_table.py
-│       └── 0005_create_purchase_invoices_tables.py
+│       ├── 0005_create_purchase_invoices_tables.py
+│       └── 0006_create_sales_invoices_tables.py
 ├── app/
 │   ├── __init__.py               # Package metadata and version (v0.1.0)
 │   ├── main.py                   # FastAPI app factory, CORS, exception handlers, lifespan
@@ -39,6 +40,7 @@ backend/
 │   │       ├── health.py         # GET /api/health and GET /api/health/db
 │   │       ├── medicines.py      # Medicine Master CRUD + medicine stock summary
 │   │       ├── purchases.py      # Purchase Invoice CSV preview, confirm, & template endpoints
+│   │       ├── sales.py          # Sales / POS CSV import, FEFO allocation, cancel & return endpoints
 │   │       └── transactions.py   # Append-only Inventory Transaction Ledger endpoints
 │   ├── core/
 │   │   ├── __init__.py
@@ -49,21 +51,26 @@ backend/
 │   │   ├── batch.py              # SQLAlchemy Batch model
 │   │   ├── inventory_transaction.py  # SQLAlchemy append-only InventoryTransaction model
 │   │   ├── medicine.py           # SQLAlchemy Medicine model
-│   │   └── purchase.py           # SQLAlchemy PurchaseInvoice & PurchaseInvoiceLine models
+│   │   ├── purchase.py           # SQLAlchemy PurchaseInvoice & PurchaseInvoiceLine models
+│   │   └── sales.py              # SQLAlchemy SalesInvoice, SalesInvoiceLine, & SalesBatchAllocation
 │   ├── schemas/
 │   │   ├── __init__.py
 │   │   ├── batch.py              # Batch request/response schemas
 │   │   ├── health.py             # Health response schemas
 │   │   ├── medicine.py           # Medicine Master request/response schemas
 │   │   ├── purchase.py           # Purchase CSV preview, confirm, & invoice response schemas
+│   │   ├── sales.py              # Sales CSV preview, confirm, FEFO, cancel, & return schemas
 │   │   └── transaction.py        # Ledger transaction & stock summary schemas
 │   └── services/
 │       ├── __init__.py
 │       ├── ledger.py             # Atomic stock locking, validation, and ledger posting
-│       └── purchase_import.py    # Two-stage CSV preview validation & atomic import confirmation
+│       ├── purchase_import.py    # Two-stage purchase CSV preview & atomic import confirmation
+│       └── sales_import.py       # Two-stage sales CSV preview, FEFO allocation, cancel & return
 ├── samples/
 │   ├── purchase_invoice_sample.csv    # Sample valid multi-line purchase invoice CSV
-│   └── purchase_invoice_template.csv  # Standard UTF-8 CSV header template
+│   ├── purchase_invoice_template.csv  # Standard UTF-8 purchase CSV header template
+│   ├── sales_invoice_sample.csv       # Sample valid POS sales CSV
+│   └── sales_invoice_template.csv     # Standard UTF-8 sales CSV header template
 ├── tests/
 │   ├── __init__.py
 │   ├── test_batches.py           # Batch registration, FEFO, expiry, & immutability tests
@@ -71,6 +78,7 @@ backend/
 │   ├── test_medicines.py         # Medicine Master CRUD, validation, & duplicate tests
 │   ├── test_migrations.py        # Alembic upgrade, backfill, & legacy batch preservation tests
 │   ├── test_purchase_imports.py  # Purchase CSV preview, confirm, free qty, idempotency, & rollback tests
+│   ├── test_sales_imports.py     # Sales CSV preview, FEFO, expired exclusion, cancel & return tests
 │   └── test_transactions.py      # Phase 4 ledger, locking/rollback, idempotency, & stock tests
 ├── .env.example                  # Environment configuration template with placeholders
 ├── .env                          # Local environment file (gitignored)
@@ -459,6 +467,167 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/purchases/import/
 Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/purchases?skip=0&limit=20"
 ```
 
+#### Example Preview Response (`POST /api/purchases/import/preview` — `200 OK`)
+```json
+{
+  "can_import": true,
+  "supplier_name": "Apex Pharma Distributors",
+  "invoice_number": "INV-2026-1001",
+  "invoice_date": "2026-11-27",
+  "source_filename": "purchase_invoice_sample.csv",
+  "file_checksum": "3f8c...",
+  "suggested_idempotency_key": "purchase-import-3f8c...",
+  "is_duplicate_invoice": false,
+  "is_duplicate_file": false,
+  "total_rows": 2,
+  "valid_rows": 2,
+  "error_rows": 0,
+  "total_quantity": 150,
+  "total_free_quantity": 10,
+  "total_units_to_add": 160,
+  "total_invoice_amount": "6328.00",
+  "errors": [],
+  "warnings": [],
+  "unmatched_medicines": [],
+  "rows": [
+    {
+      "row_number": 1,
+      "medicine_name": "Paracetamol 650mg",
+      "brand_name": "Dolo 650",
+      "matched_medicine_id": 1,
+      "match_status": "matched",
+      "batch_number": "DOLO-2026-A1",
+      "batch_action": "create_new",
+      "quantity": 100,
+      "free_quantity": 10,
+      "total_units_to_add": 110,
+      "purchase_price": "22.50",
+      "mrp": "32.00",
+      "gst_percent": "12.00",
+      "line_amount": "2520.00",
+      "errors": [],
+      "warnings": []
+    }
+  ]
+}
+```
+
+#### Example Confirm Response (`POST /api/purchases/import/confirm` — `201 Created`)
+```json
+{
+  "id": 1,
+  "supplier_name": "Apex Pharma Distributors",
+  "supplier_invoice_number": "INV-2026-1001",
+  "invoice_date": "2026-11-27",
+  "import_status": "IMPORTED",
+  "total_invoice_amount": "2520.00",
+  "idempotency_key": "purchase-import-demo-1001",
+  "lines": [
+    {
+      "id": 1,
+      "line_number": 1,
+      "medicine_id": 1,
+      "medicine_name": "Paracetamol 650mg",
+      "brand_name": "Dolo 650",
+      "batch_id": 1,
+      "batch_number": "DOLO-2026-A1",
+      "expiry_date": "2028-11-27",
+      "quantity_purchased": 100,
+      "free_quantity": 10,
+      "total_units_received": 110,
+      "purchase_price": "22.50",
+      "mrp": "32.00",
+      "gst_percent": "12.00",
+      "line_amount": "2520.00"
+    }
+  ]
+}
+```
+
+---
+
+## 🛒 Phase 2: Sales / POS CSV Import & FEFO Allocation (`/api/sales`)
+
+Imports daily pharmacy billing / POS sales exports using a two-stage workflow (**Preview → Confirm**) with automatic **FEFO (First Expiry, First Out)** batch allocation, strict expired-batch exclusion, atomic per-invoice processing, compensating cancellation reversals, and customer returns referencing original sales.
+
+### Standard UTF-8 Sales CSV Format
+Template & sample files:
+- Template: `backend/samples/sales_invoice_template.csv` (or `GET /api/sales/import/template`)
+- Sample valid export: `backend/samples/sales_invoice_sample.csv` (or `GET /api/sales/import/sample`)
+
+| Column | Required | Format / Rule |
+|---|---|---|
+| `invoice_number` | Yes | POS invoice identifier (unique across completed/cancelled sales) |
+| `invoice_date` | Yes | `YYYY-MM-DD` or `YYYY-MM-DD HH:MM:SS` |
+| `medicine_name` | Yes | Matched against Medicine Master (`canonical_key`) |
+| `brand_name` | Optional | Recommended when multiple brands share a formulation name |
+| `quantity` | Yes | Quantity sold (integer `> 0`) |
+| `selling_price` | Yes | Unit selling price (`Decimal >= 0.00`) |
+| `discount` | Optional | Line monetary discount (`Decimal >= 0.00`, `<= quantity * selling_price`, default `0.00`) |
+| `gst_percent` | Optional | GST percentage (`Decimal 0.00–100.00`, default `0.00`) |
+| `customer_reference` | Optional | Optional patient/customer reference |
+| `import_source` | Optional | Billing counter/source (default `CSV_IMPORT`) |
+| `status` | Optional | `COMPLETED` (default) or `CANCELLED` / `VOID` (cancelled bills are excluded from import) |
+
+### Sales Endpoints
+
+| Method | Endpoint | Description | Status Codes |
+|---|---|---|---|
+| `GET` | `/api/sales/import/template` | Download empty standard sales CSV template | `200 OK` |
+| `GET` | `/api/sales/import/sample` | Download sample valid sales CSV export | `200 OK` |
+| `POST` | `/api/sales/import/preview` | **Stage A:** Validate CSV, match Medicine Master, simulate FEFO allocation excluding expired batches, detect duplicates/cancelled bills, and return `confirm_payload` without DB changes | `200 OK` / `413` / `422` |
+| `POST` | `/api/sales/import/confirm` | **Stage B:** Atomically allocate FEFO batches, post `SALE` ledger movements, and persist `SalesInvoice`, `SalesInvoiceLine`, and `SalesBatchAllocation` rows | `201 Created` / `409` / `422` |
+| `GET` | `/api/sales` | List sales invoices with pagination and `import_status` / date filters | `200 OK` |
+| `GET` | `/api/sales/{invoice_id}` | Retrieve a single sales invoice with lines and FEFO batch allocations | `200 OK` / `404` |
+| `POST` | `/api/sales/{invoice_id}/cancel` | Cancel a `COMPLETED` invoice and post compensating `ADJUSTMENT` (`SALE_CANCELLATION`) ledger reversals for every allocated batch | `200 OK` / `404` / `409` |
+| `POST` | `/api/sales/{invoice_id}/return` | Record a customer `RETURN` transaction referencing the original `SalesInvoice` (`reference_type="SALES_INVOICE"`) | `201 Created` / `404` / `409` / `422` |
+
+### Cancelled Invoices vs. Customer Returns
+- **Cancelled Bills in CSV:** Rows marked `CANCELLED` or `VOID` are flagged in `cancelled_invoices` during preview and excluded from `confirm_payload` (never imported as completed sales). Direct confirmation of `status="CANCELLED"` is rejected (`422`).
+- **Post-Import Sales Cancellation (`POST /api/sales/{id}/cancel`):** Marks the invoice `CANCELLED`, preserves the original invoice and `SALE` ledger entries for audit history, restores stock to the exact allocated batches via compensating `ADJUSTMENT` (`reference_type="SALE_CANCELLATION"`) ledger entries, and rejects duplicate reversals (`409`).
+- **Customer Returns (`POST /api/sales/{id}/return`):** Uses `TransactionType.RETURN` referencing the original `SalesInvoice` (`reference_type="SALES_INVOICE"`, `reference_id=str(invoice_id)`), enforces that cumulative returns do not exceed sold batch allocations, and disallows returns against cancelled invoices.
+
+### Windows PowerShell Examples
+
+```powershell
+# 1. Stage A: Preview a POS sales CSV
+curl.exe -s -X POST "http://127.0.0.1:8000/api/sales/import/preview" `
+  -F "file=@backend/samples/sales_invoice_sample.csv;type=text/csv"
+
+# 2. Stage B: Confirm sales import
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/sales/import/confirm" `
+  -ContentType "application/json" `
+  -Body '{
+    "invoices": [
+      {
+        "invoice_number": "POS-2026-5001",
+        "invoice_datetime": "2026-11-27T10:15:00",
+        "customer_reference": "WALKIN-01",
+        "import_source": "MARG_POS_1",
+        "lines": [
+          {
+            "medicine_id": 1,
+            "quantity": 2,
+            "selling_price": "32.00",
+            "discount": "0.00",
+            "gst_percent": "12.00"
+          }
+        ]
+      }
+    ]
+  }'
+
+# 3. Cancel an imported sales invoice and reverse stock via compensating ledger entries
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/sales/1/cancel" `
+  -ContentType "application/json" `
+  -Body '{"reason": "Customer cancelled order at counter"}'
+
+# 4. Record a customer return referencing an original completed sale
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/sales/1/return" `
+  -ContentType "application/json" `
+  -Body '{"medicine_id": 1, "quantity": 1, "notes": "Unopened strip returned"}'
+```
+
 ---
 
 ## 🗄️ Database Schema Evolution & Alembic Migrations
@@ -474,6 +643,7 @@ MedStock AI uses **Alembic** to manage database schema evolution safely across d
 4. `0004_inventory_transactions`: Creates the append-only `inventory_transactions` table with foreign keys to `medicines.id` and `batches.id`, check constraints (`chk_inv_tx_type`, `chk_inv_tx_quantity_nonzero`, `chk_inv_tx_non_adj_positive`, `chk_inv_tx_stock_before_non_negative`, `chk_inv_tx_stock_after_non_negative`), unique `idempotency_key` index, and composite `(medicine_id, created_at)` / `(batch_id, created_at)` indexes.
    - **Existing Batch Preservation (No Stock Duplication):** Existing `batches` rows and their `current_stock` values are preserved untouched. For any pre-existing batch with `current_stock > 0` and no existing ledger entry, the migration seeds a single baseline `PURCHASE` row (`reference_type="LEGACY_BATCH_BASELINE"`, `stock_before=0`, `stock_after=current_stock`, `idempotency_key="batch-opening-{batch_id}"`) without modifying or re-adding `batches.current_stock`. Batches with `current_stock == 0` remain untouched with no baseline entry.
 5. `0005_purchase_invoices`: Creates `purchase_invoices` and `purchase_invoice_lines` tables with `Numeric(12, 2)` / `Numeric(10, 2)` / `Numeric(5, 2)` monetary columns, `canonical_invoice_key`, `idempotency_key`, `file_checksum` unique indexes, and foreign keys to `medicines.id` and `batches.id`.
+6. `0006_sales_invoices`: Creates `sales_invoices`, `sales_invoice_lines`, and `sales_batch_allocations` tables linking POS sales lines to FEFO-allocated `batches` and `inventory_transactions`, plus cancellation and reversal audit columns.
 
 ### Running Migrations (Windows PowerShell):
 ```powershell
@@ -525,6 +695,9 @@ $env:PYTHONPATH="backend"
 # Run only Phase 2 Step 5 purchase invoice CSV import tests:
 .\backend\venv\Scripts\python.exe -m pytest backend/tests/test_purchase_imports.py -v
 
+# Run only Sales / POS CSV import & FEFO reversal tests:
+.\backend\venv\Scripts\python.exe -m pytest backend/tests/test_sales_imports.py -v
+
 # Run only Alembic migration tests:
 .\backend\venv\Scripts\python.exe -m pytest backend/tests/test_migrations.py -v
 
@@ -539,9 +712,10 @@ pytest tests -v
 - **Live Database Health Probe:** The `GET /api/health/db` endpoint specifically probes the live configured **MySQL database** (`127.0.0.1:3306`). If the local MySQL server is unavailable or credentials are unconfigured, it returns HTTP 200 with `status: "degraded"` and diagnostic details without throwing unhandled exceptions.
 
 The test suite covers:
-- **Purchase Invoice CSV Import (`test_purchase_imports.py`):** Two-stage preview & confirm flow, multi-medicine/multi-batch imports, existing batch stock increases via ledger across multiple invoices, unmatched medicine detection (without auto-creation), invalid expiry/quantities/prices/headers/UTF-8/upload-size/duplicate-row errors, duplicate invoice & duplicate confirm idempotency rejections, free scheme quantity handling with `Decimal` totals, atomic rollback when one line fails, and CSV template/sample downloads.
+- **Sales / POS CSV Import (`test_sales_imports.py`):** Two-stage preview & confirm flow, multi-medicine invoices, FEFO batch allocation spanning multiple batches, expired batch exclusion, insufficient stock rejection, duplicate invoice & duplicate confirm prevention, cancelled bills excluded from CSV import, compensating `SALE_CANCELLATION` reversals with duplicate reversal prevention, customer `RETURN` transactions referencing original sales, atomic rollback, and CSV template/sample downloads.
+- **Purchase Invoice CSV Import (`test_purchase_imports.py`):** Two-stage preview & confirm flow, multi-medicine/multi-batch imports, existing batch stock increases via ledger across multiple invoices, unmatched medicine detection (without auto-creation), invalid expiry/quantities/prices/headers/UTF-8/upload-size/duplicate-row errors, duplicate invoice & duplicate confirm idempotency rejections, free scheme quantity handling with `Decimal` totals, optional `expected_line_amount`/`expected_total_amount` mismatch rollback, atomic rollback when one line fails, and CSV template/sample downloads.
 - **Inventory Transaction Ledger (`test_transactions.py`):** Opening stock integration on batch creation, `PURCHASE` / `SALE` / `RETURN` / `EXPIRY` / signed `ADJUSTMENT` flows, insufficient stock rejection, invalid quantities, nonexistent batches, mismatched `medicine_id`/`batch_id`, duplicate `idempotency_key` protection (body and `Idempotency-Key` header), atomic rollback on ledger or batch creation failure, append-only enforcement (HTTP 405 & ORM mutation/deletion blocks), filtering & pagination, and medicine/batch stock views.
-- **Alembic Migrations (`test_migrations.py`):** Clean upgrade to head (`0005_purchase_invoices`), legacy `canonical_key` backfill, aborting safely on pre-existing medicine duplicates, and preserving legacy `batches.current_stock` without stock duplication when upgrading from `0003_create_batches`.
+- **Alembic Migrations (`test_migrations.py`):** Clean upgrade to head (`0006_sales_invoices`), legacy `canonical_key` backfill, aborting safely on pre-existing medicine duplicates, and preserving legacy `batches.current_stock` without stock duplication when upgrading from `0003_create_batches`.
 - **Batch API (`test_batches.py`):** Batch creation, missing medicine 404, duplicate batch 409, validation, expiry status boundaries, FEFO sorting, metadata PATCH, stock tampering 422 protection, and SQL-level `canonical_batch_key` uniqueness.
 - **Medicine Master & System Health (`test_medicines.py`, `test_health.py`):** Root, health, MySQL probe, credential masking, CORS allowlisting, and full Medicine Master CRUD endpoints.
 

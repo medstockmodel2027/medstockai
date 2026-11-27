@@ -624,3 +624,60 @@ def test_download_csv_template_and_sample(client, med_dolo, med_mox):
     assert preview_res.status_code == 200
     assert preview_res.json()["can_import"] is True
     assert preview_res.json()["total_rows"] == 2
+
+
+def test_mismatched_expected_line_or_invoice_total_rolls_back(client, db_session, med_dolo):
+    """If caller supplies expected_line_amount or expected_total_amount that mismatches, reject and roll back."""
+    today = date.today()
+    exp = (today + timedelta(days=200)).isoformat()
+
+    res_bad_line = client.post(
+        "/api/purchases/import/confirm",
+        json={
+            "supplier_name": "Apex Pharma",
+            "invoice_number": "INV-TOT-1",
+            "invoice_date": today.isoformat(),
+            "lines": [
+                {
+                    "medicine_id": med_dolo.id,
+                    "batch_number": "TOT-B1",
+                    "expiry_date": exp,
+                    "quantity": 10,
+                    "free_quantity": 0,
+                    "purchase_price": "20.00",
+                    "mrp": "30.00",
+                    "gst_percent": "12.00",
+                    "expected_line_amount": "999.00",
+                }
+            ],
+        },
+    )
+    assert res_bad_line.status_code == 422
+    assert "expected_line_amount" in res_bad_line.json()["detail"]
+
+    res_bad_total = client.post(
+        "/api/purchases/import/confirm",
+        json={
+            "supplier_name": "Apex Pharma",
+            "invoice_number": "INV-TOT-2",
+            "invoice_date": today.isoformat(),
+            "expected_total_amount": "500.00",
+            "lines": [
+                {
+                    "medicine_id": med_dolo.id,
+                    "batch_number": "TOT-B2",
+                    "expiry_date": exp,
+                    "quantity": 10,
+                    "free_quantity": 0,
+                    "purchase_price": "20.00",
+                    "mrp": "30.00",
+                    "gst_percent": "12.00",
+                }
+            ],
+        },
+    )
+    assert res_bad_total.status_code == 422
+    assert "expected_total_amount" in res_bad_total.json()["detail"]
+    assert db_session.query(PurchaseInvoice).count() == 0
+    assert db_session.query(Batch).count() == 0
+    assert db_session.query(InventoryTransaction).count() == 0

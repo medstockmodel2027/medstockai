@@ -32,6 +32,25 @@ from app.schemas.purchase import (
     PurchaseInvoiceResponse,
     UnmatchedMedicineItem,
 )
+from app.schemas.sales import (
+    SalesBatchAllocationResponse,
+    SalesCancelRequest,
+    SalesCancelResponse,
+    SalesFefoAllocationPreview,
+    SalesImportConfirmRequest,
+    SalesImportConfirmResponse,
+    SalesImportInvoiceInput,
+    SalesImportLineInput,
+    SalesImportPreviewResponse,
+    SalesImportRowPreview,
+    SalesInvoiceLineResponse,
+    SalesInvoiceListResponse,
+    SalesInvoicePreviewGroup,
+    SalesInvoiceResponse,
+    SalesReturnRequest,
+    SalesReturnResponse,
+    SalesUnmatchedMedicineItem,
+)
 
 __all__ = [
     "ApiHealthResponse",
@@ -60,5 +79,22 @@ __all__ = [
     "PurchaseInvoiceResponse",
     "PurchaseInvoiceListResponse",
     "UnmatchedMedicineItem",
+    "SalesBatchAllocationResponse",
+    "SalesCancelRequest",
+    "SalesCancelResponse",
+    "SalesFefoAllocationPreview",
+    "SalesImportConfirmRequest",
+    "SalesImportConfirmResponse",
+    "SalesImportInvoiceInput",
+    "SalesImportLineInput",
+    "SalesImportPreviewResponse",
+    "SalesImportRowPreview",
+    "SalesInvoiceLineResponse",
+    "SalesInvoiceListResponse",
+    "SalesInvoicePreviewGroup",
+    "SalesInvoiceResponse",
+    "SalesReturnRequest",
+    "SalesReturnResponse",
+    "SalesUnmatchedMedicineItem",
 ]
 
