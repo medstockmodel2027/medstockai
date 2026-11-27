@@ -25,7 +25,8 @@ backend/
 │       ├── 0001_create_medicines_table.py
 │       ├── 0002_add_canonical_key_to_medicines.py
 │       ├── 0003_create_batches_table.py
-│       └── 0004_create_inventory_transactions_table.py
+│       ├── 0004_create_inventory_transactions_table.py
+│       └── 0005_create_purchase_invoices_tables.py
 ├── app/
 │   ├── __init__.py               # Package metadata and version (v0.1.0)
 │   ├── main.py                   # FastAPI app factory, CORS, exception handlers, lifespan
@@ -37,6 +38,7 @@ backend/
 │   │       ├── batches.py        # Batch & expiry endpoints + batch stock summary
 │   │       ├── health.py         # GET /api/health and GET /api/health/db
 │   │       ├── medicines.py      # Medicine Master CRUD + medicine stock summary
+│   │       ├── purchases.py      # Purchase Invoice CSV preview, confirm, & template endpoints
 │   │       └── transactions.py   # Append-only Inventory Transaction Ledger endpoints
 │   ├── core/
 │   │   ├── __init__.py
@@ -46,22 +48,29 @@ backend/
 │   │   ├── __init__.py
 │   │   ├── batch.py              # SQLAlchemy Batch model
 │   │   ├── inventory_transaction.py  # SQLAlchemy append-only InventoryTransaction model
-│   │   └── medicine.py           # SQLAlchemy Medicine model
+│   │   ├── medicine.py           # SQLAlchemy Medicine model
+│   │   └── purchase.py           # SQLAlchemy PurchaseInvoice & PurchaseInvoiceLine models
 │   ├── schemas/
 │   │   ├── __init__.py
 │   │   ├── batch.py              # Batch request/response schemas
 │   │   ├── health.py             # Health response schemas
 │   │   ├── medicine.py           # Medicine Master request/response schemas
+│   │   ├── purchase.py           # Purchase CSV preview, confirm, & invoice response schemas
 │   │   └── transaction.py        # Ledger transaction & stock summary schemas
 │   └── services/
 │       ├── __init__.py
-│       └── ledger.py             # Atomic stock locking, validation, and ledger posting
+│       ├── ledger.py             # Atomic stock locking, validation, and ledger posting
+│       └── purchase_import.py    # Two-stage CSV preview validation & atomic import confirmation
+├── samples/
+│   ├── purchase_invoice_sample.csv    # Sample valid multi-line purchase invoice CSV
+│   └── purchase_invoice_template.csv  # Standard UTF-8 CSV header template
 ├── tests/
 │   ├── __init__.py
 │   ├── test_batches.py           # Batch registration, FEFO, expiry, & immutability tests
 │   ├── test_health.py            # Unit & integration tests for health, CORS, & credential masking
 │   ├── test_medicines.py         # Medicine Master CRUD, validation, & duplicate tests
 │   ├── test_migrations.py        # Alembic upgrade, backfill, & legacy batch preservation tests
+│   ├── test_purchase_imports.py  # Purchase CSV preview, confirm, free qty, idempotency, & rollback tests
 │   └── test_transactions.py      # Phase 4 ledger, locking/rollback, idempotency, & stock tests
 ├── .env.example                  # Environment configuration template with placeholders
 ├── .env                          # Local environment file (gitignored)
@@ -375,6 +384,83 @@ Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/batches/1/stock"
 
 ---
 
+## 🧾 Phase 2, Step 5: Purchase Invoice CSV Import (`/api/purchases`)
+
+Imports distributor purchase invoices exported from pharmacy billing software using a safe two-stage workflow (**Preview → Confirm**) backed by the Inventory Transaction Ledger.
+
+### Standard UTF-8 CSV Format
+Template & sample files:
+- Template: `backend/samples/purchase_invoice_template.csv` (or `GET /api/purchases/import/template`)
+- Sample valid invoice: `backend/samples/purchase_invoice_sample.csv` (or `GET /api/purchases/import/sample`)
+
+| Column | Required | Format / Rule |
+|---|---|---|
+| `supplier_name` | Yes | Distributor name (must match across rows in the invoice CSV) |
+| `invoice_number` | Yes | Supplier invoice number (unique per supplier) |
+| `invoice_date` | Yes | `YYYY-MM-DD` |
+| `medicine_name` | Yes | Matched against Medicine Master (`canonical_key`) |
+| `brand_name` | Optional | Recommended to disambiguate medicines sharing a generic/name |
+| `batch_number` | Yes | Manufacturer batch identifier |
+| `expiry_date` | Yes | `YYYY-MM-DD` (must not be expired or earlier than `invoice_date`) |
+| `quantity` | Yes | Paid quantity purchased (integer `> 0`) |
+| `free_quantity` | Optional | Free scheme quantity (integer `>= 0`, default `0`) — increases stock without adding billed cost |
+| `purchase_price` | Yes | Unit purchase price (`Decimal >= 0.00`) |
+| `mrp` | Yes | Unit MRP (`Decimal >= 0.00`) |
+| `gst_percent` | Optional | GST percentage (`Decimal 0.00–100.00`, default `0.00`) |
+
+### Two-Stage Import Workflow & Endpoints
+
+| Method | Endpoint | Description | Status Codes |
+|---|---|---|---|
+| `GET` | `/api/purchases/import/template` | Download empty standard CSV header template | `200 OK` |
+| `GET` | `/api/purchases/import/sample` | Download sample valid multi-line CSV invoice | `200 OK` |
+| `POST` | `/api/purchases/import/preview` | **Stage A:** Upload UTF-8 CSV (`<= 2 MB`), validate headers/dates/numbers, match Medicine Master, detect duplicate invoices/files/rows, and return `confirm_payload` without writing to DB | `200 OK` / `413` / `422` |
+| `POST` | `/api/purchases/import/confirm` | **Stage B:** Atomically create `PurchaseInvoice`, `PurchaseInvoiceLine` rows, register/update batches, and post `PURCHASE` ledger movements (`reference_type="PURCHASE_INVOICE"`) | `201 Created` / `409` / `422` |
+| `GET` | `/api/purchases` | List imported purchase invoices with pagination (`skip`, `limit`, `supplier_name`) | `200 OK` |
+| `GET` | `/api/purchases/{invoice_id}` | Retrieve an imported purchase invoice and its line items | `200 OK` / `404` |
+
+### Key Pharmacy & Reliability Rules
+- **Unmatched Medicines:** Never auto-created during preview or confirm; flagged cleanly in `unmatched_medicines`.
+- **Free Scheme Quantities:** Physical stock increases by `quantity + free_quantity`, while `line_amount` is calculated strictly with `Decimal` (`ROUND_HALF_UP`) on paid `quantity * purchase_price * (1 + gst_percent / 100)`.
+- **Atomic Rollback:** If any line fails validation or ledger posting during `confirm`, the entire invoice, all lines, any new batch, and all stock changes roll back together.
+- **Duplicate Protection:** Enforced on `canonical_invoice_key` (`supplier_name + invoice_number`), `idempotency_key` (body or `Idempotency-Key` header), and CSV `file_checksum` (SHA-256).
+
+### Windows PowerShell Examples
+
+```powershell
+# 1. Stage A: Preview a purchase invoice CSV (PowerShell curl.exe)
+curl.exe -s -X POST "http://127.0.0.1:8000/api/purchases/import/preview" `
+  -F "file=@backend/samples/purchase_invoice_sample.csv;type=text/csv"
+
+# 2. Stage B: Confirm import using JSON payload returned in preview.confirm_payload
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/purchases/import/confirm" `
+  -ContentType "application/json" `
+  -Body '{
+    "supplier_name": "Apex Pharma Distributors",
+    "invoice_number": "INV-2026-1001",
+    "invoice_date": "2026-11-27",
+    "idempotency_key": "purchase-import-demo-1001",
+    "lines": [
+      {
+        "line_number": 1,
+        "medicine_id": 1,
+        "batch_number": "DOLO-2026-A1",
+        "expiry_date": "2028-11-27",
+        "quantity": 100,
+        "free_quantity": 10,
+        "purchase_price": "22.50",
+        "mrp": "32.00",
+        "gst_percent": "12.00"
+      }
+    ]
+  }'
+
+# 3. List imported invoices
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/purchases?skip=0&limit=20"
+```
+
+---
+
 ## 🗄️ Database Schema Evolution & Alembic Migrations
 
 MedStock AI uses **Alembic** to manage database schema evolution safely across development and production environments.
@@ -387,6 +473,7 @@ MedStock AI uses **Alembic** to manage database schema evolution safely across d
 3. `0003_create_batches`: Creates the `batches` table with foreign-key constraint to `medicines.id`, check constraints, and unique compound index `canonical_batch_key`.
 4. `0004_inventory_transactions`: Creates the append-only `inventory_transactions` table with foreign keys to `medicines.id` and `batches.id`, check constraints (`chk_inv_tx_type`, `chk_inv_tx_quantity_nonzero`, `chk_inv_tx_non_adj_positive`, `chk_inv_tx_stock_before_non_negative`, `chk_inv_tx_stock_after_non_negative`), unique `idempotency_key` index, and composite `(medicine_id, created_at)` / `(batch_id, created_at)` indexes.
    - **Existing Batch Preservation (No Stock Duplication):** Existing `batches` rows and their `current_stock` values are preserved untouched. For any pre-existing batch with `current_stock > 0` and no existing ledger entry, the migration seeds a single baseline `PURCHASE` row (`reference_type="LEGACY_BATCH_BASELINE"`, `stock_before=0`, `stock_after=current_stock`, `idempotency_key="batch-opening-{batch_id}"`) without modifying or re-adding `batches.current_stock`. Batches with `current_stock == 0` remain untouched with no baseline entry.
+5. `0005_purchase_invoices`: Creates `purchase_invoices` and `purchase_invoice_lines` tables with `Numeric(12, 2)` / `Numeric(10, 2)` / `Numeric(5, 2)` monetary columns, `canonical_invoice_key`, `idempotency_key`, `file_checksum` unique indexes, and foreign keys to `medicines.id` and `batches.id`.
 
 ### Running Migrations (Windows PowerShell):
 ```powershell
@@ -435,6 +522,9 @@ $env:PYTHONPATH="backend"
 # Run only Phase 4 transaction ledger tests:
 .\backend\venv\Scripts\python.exe -m pytest backend/tests/test_transactions.py -v
 
+# Run only Phase 2 Step 5 purchase invoice CSV import tests:
+.\backend\venv\Scripts\python.exe -m pytest backend/tests/test_purchase_imports.py -v
+
 # Run only Alembic migration tests:
 .\backend\venv\Scripts\python.exe -m pytest backend/tests/test_migrations.py -v
 
@@ -449,8 +539,9 @@ pytest tests -v
 - **Live Database Health Probe:** The `GET /api/health/db` endpoint specifically probes the live configured **MySQL database** (`127.0.0.1:3306`). If the local MySQL server is unavailable or credentials are unconfigured, it returns HTTP 200 with `status: "degraded"` and diagnostic details without throwing unhandled exceptions.
 
 The test suite covers:
+- **Purchase Invoice CSV Import (`test_purchase_imports.py`):** Two-stage preview & confirm flow, multi-medicine/multi-batch imports, existing batch stock increases via ledger across multiple invoices, unmatched medicine detection (without auto-creation), invalid expiry/quantities/prices/headers/UTF-8/upload-size/duplicate-row errors, duplicate invoice & duplicate confirm idempotency rejections, free scheme quantity handling with `Decimal` totals, atomic rollback when one line fails, and CSV template/sample downloads.
 - **Inventory Transaction Ledger (`test_transactions.py`):** Opening stock integration on batch creation, `PURCHASE` / `SALE` / `RETURN` / `EXPIRY` / signed `ADJUSTMENT` flows, insufficient stock rejection, invalid quantities, nonexistent batches, mismatched `medicine_id`/`batch_id`, duplicate `idempotency_key` protection (body and `Idempotency-Key` header), atomic rollback on ledger or batch creation failure, append-only enforcement (HTTP 405 & ORM mutation/deletion blocks), filtering & pagination, and medicine/batch stock views.
-- **Alembic Migrations (`test_migrations.py`):** Clean upgrade to head (`0004_inventory_transactions`), legacy `canonical_key` backfill, aborting safely on pre-existing medicine duplicates, and preserving legacy `batches.current_stock` without stock duplication when upgrading from `0003_create_batches`.
+- **Alembic Migrations (`test_migrations.py`):** Clean upgrade to head (`0005_purchase_invoices`), legacy `canonical_key` backfill, aborting safely on pre-existing medicine duplicates, and preserving legacy `batches.current_stock` without stock duplication when upgrading from `0003_create_batches`.
 - **Batch API (`test_batches.py`):** Batch creation, missing medicine 404, duplicate batch 409, validation, expiry status boundaries, FEFO sorting, metadata PATCH, stock tampering 422 protection, and SQL-level `canonical_batch_key` uniqueness.
 - **Medicine Master & System Health (`test_medicines.py`, `test_health.py`):** Root, health, MySQL probe, credential masking, CORS allowlisting, and full Medicine Master CRUD endpoints.
 

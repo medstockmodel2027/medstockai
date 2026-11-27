@@ -34,6 +34,8 @@ def test_alembic_clean_upgrade_to_head(alembic_config_for_test):
         assert "medicines" in tables
         assert "batches" in tables
         assert "inventory_transactions" in tables
+        assert "purchase_invoices" in tables
+        assert "purchase_invoice_lines" in tables
         assert "alembic_version" in tables
 
         # Verify medicines columns
@@ -64,6 +66,41 @@ def test_alembic_clean_upgrade_to_head(alembic_config_for_test):
             "created_at",
         ]:
             assert expected_col in tx_cols
+
+        # Verify purchase_invoices and purchase_invoice_lines columns
+        pi_cols = [c["name"] for c in inspector.get_columns("purchase_invoices")]
+        for expected_col in [
+            "id",
+            "supplier_name",
+            "supplier_invoice_number",
+            "canonical_invoice_key",
+            "invoice_date",
+            "import_status",
+            "total_invoice_amount",
+            "idempotency_key",
+            "file_checksum",
+            "created_at",
+        ]:
+            assert expected_col in pi_cols
+
+        pil_cols = [c["name"] for c in inspector.get_columns("purchase_invoice_lines")]
+        for expected_col in [
+            "id",
+            "purchase_invoice_id",
+            "line_number",
+            "medicine_id",
+            "batch_id",
+            "batch_number",
+            "expiry_date",
+            "quantity_purchased",
+            "free_quantity",
+            "purchase_price",
+            "mrp",
+            "gst_percent",
+            "line_amount",
+            "created_at",
+        ]:
+            assert expected_col in pil_cols
 
 
 def test_alembic_upgrade_existing_database_with_backfill(alembic_config_for_test):

@@ -66,10 +66,14 @@ def record_opening_batch_transaction(
 def record_stock_transaction(
     db: Session,
     payload: TransactionCreate,
+    *,
+    commit: bool = True,
 ) -> InventoryTransaction:
     """
     Atomically validate, lock the target batch, update batch.current_stock,
-    and append an immutable InventoryTransaction row in a single DB transaction.
+    and append an immutable InventoryTransaction row.
+    When commit=False, flushes inside the caller's outer transaction so multi-line
+    workflows (such as purchase invoice imports) commit or roll back as a single unit.
     """
     if payload.idempotency_key:
         existing_tx = db.execute(
@@ -129,18 +133,22 @@ def record_stock_transaction(
             idempotency_key=payload.idempotency_key,
         )
         db.add(tx)
-        db.commit()
-        db.refresh(tx)
-
-        # Hydrate relationships before session closes
-        _ = tx.medicine
-        _ = tx.batch
+        if commit:
+            db.commit()
+            db.refresh(tx)
+            # Hydrate relationships before session closes
+            _ = tx.medicine
+            _ = tx.batch
+        else:
+            db.flush()
         return tx
     except LedgerError:
-        db.rollback()
+        if commit:
+            db.rollback()
         raise
     except IntegrityError as exc:
-        db.rollback()
+        if commit:
+            db.rollback()
         sanitized = sanitize_error(str(exc.orig if hasattr(exc, "orig") and exc.orig else exc))
         lowered = sanitized.lower()
         if "idempotency_key" in lowered or "unique" in lowered:
@@ -149,7 +157,8 @@ def record_stock_transaction(
             ) from exc
         raise LedgerValidationError(f"Database constraint violation: {sanitized}") from exc
     except Exception:
-        db.rollback()
+        if commit:
+            db.rollback()
         raise
 
 
