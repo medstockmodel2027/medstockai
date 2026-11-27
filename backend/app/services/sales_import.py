@@ -1045,20 +1045,47 @@ def cancel_sales_invoice(
             .all()
         )
 
+        # Deduct any already-posted customer RETURN quantities against this invoice
+        # per batch so cancelling a partially-returned invoice never double-restocks.
+        prior_returns_rows = db.execute(
+            select(
+                InventoryTransaction.batch_id,
+                func.coalesce(func.sum(InventoryTransaction.quantity), 0),
+            )
+            .where(
+                InventoryTransaction.reference_type == "SALES_INVOICE",
+                InventoryTransaction.reference_id == str(invoice.id),
+                InventoryTransaction.transaction_type == TransactionType.RETURN.value,
+            )
+            .group_by(InventoryTransaction.batch_id)
+        ).all()
+        remaining_return_credit: Dict[int, int] = {
+            batch_id: int(total_ret or 0) for batch_id, total_ret in prior_returns_rows
+        }
+
         reversal_txs: List[InventoryTransaction] = []
         for line in lines:
             for alloc in line.batch_allocations:
+                already_ret = remaining_return_credit.get(alloc.batch_id, 0)
+                offset = min(alloc.quantity_allocated, already_ret)
+                if offset > 0:
+                    remaining_return_credit[alloc.batch_id] = already_ret - offset
+                net_reverse = alloc.quantity_allocated - offset
+                if net_reverse <= 0:
+                    continue
+
                 tx = record_stock_transaction(
                     db,
                     TransactionCreate(
                         medicine_id=line.medicine_id,
                         batch_id=alloc.batch_id,
                         transaction_type=TransactionType.ADJUSTMENT,
-                        quantity=alloc.quantity_allocated,
+                        quantity=net_reverse,
                         reference_type="SALE_CANCELLATION",
                         reference_id=str(invoice.id),
                         notes=(
                             f"Compensating reversal for cancelled sale invoice {invoice.invoice_number}"
+                            + (f" ({offset} unit(s) already returned)" if offset > 0 else "")
                             + (f" ({reason})" if reason else "")
                         ),
                         idempotency_key=f"sale-cancel-{invoice.id}-alloc-{alloc.id}",

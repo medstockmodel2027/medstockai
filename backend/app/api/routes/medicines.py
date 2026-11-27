@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -12,7 +12,7 @@ from app.schemas.medicine import (
     MedicineUpdate,
 )
 from app.schemas.transaction import MedicineStockResponse
-from app.services.ledger import LedgerNotFoundError, get_medicine_stock
+from app.services.ledger import LedgerNotFoundError, get_medicine_stock, list_all_medicine_stocks
 
 router = APIRouter(prefix="/medicines", tags=["Medicine Master"])
 
@@ -143,6 +143,19 @@ def list_medicines(
         skip=skip,
         limit=limit,
     )
+
+
+@router.get(
+    "/stocks",
+    response_model=List[MedicineStockResponse],
+    status_code=status.HTTP_200_OK,
+    summary="Bulk retrieve current stock summaries for all medicines",
+    description="Returns non-expired available, expired, and total stock per medicine in a single bulk query.",
+)
+def read_all_medicine_stocks(
+    db: Session = Depends(get_db),
+) -> List[MedicineStockResponse]:
+    return list_all_medicine_stocks(db)
 
 
 @router.get(

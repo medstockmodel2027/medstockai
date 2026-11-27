@@ -62,6 +62,7 @@ export const SalesImportsPage: React.FC = () => {
   const [cancelReason, setCancelReason] = useState('Cancelled at billing counter')
   const [isCancelling, setIsCancelling] = useState(false)
   const [returnMedId, setReturnMedId] = useState<number>(0)
+  const [returnBatchId, setReturnBatchId] = useState<number | undefined>(undefined)
   const [returnQty, setReturnQty] = useState<number>(1)
   const [returnNotes, setReturnNotes] = useState('Customer return')
   const [isReturning, setIsReturning] = useState(false)
@@ -158,7 +159,9 @@ export const SalesImportsPage: React.FC = () => {
 
   const openInvoiceDetail = (inv: BackendSalesInvoice) => {
     setSelectedInvoice(inv)
-    setReturnMedId(inv.lines[0]?.medicine_id ?? 0)
+    const firstLine = inv.lines[0]
+    setReturnMedId(firstLine?.medicine_id ?? 0)
+    setReturnBatchId(firstLine?.batch_allocations[0]?.batch_id)
     setReturnQty(1)
     setActionError(null)
   }
@@ -189,6 +192,7 @@ export const SalesImportsPage: React.FC = () => {
     try {
       const res = await recordSalesReturn(selectedInvoice.id, {
         medicine_id: returnMedId,
+        batch_id: returnBatchId,
         quantity: returnQty,
         notes: returnNotes.trim() || undefined,
       })
@@ -554,7 +558,12 @@ export const SalesImportsPage: React.FC = () => {
                   <div className="flex gap-2">
                     <select
                       value={returnMedId}
-                      onChange={(e) => setReturnMedId(Number(e.target.value))}
+                      onChange={(e) => {
+                        const medId = Number(e.target.value)
+                        setReturnMedId(medId)
+                        const matched = selectedInvoice.lines.find((ln) => ln.medicine_id === medId)
+                        setReturnBatchId(matched?.batch_allocations[0]?.batch_id)
+                      }}
                       className="flex-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
                     >
                       {selectedInvoice.lines.map((ln) => (
@@ -571,6 +580,27 @@ export const SalesImportsPage: React.FC = () => {
                       className="w-16 px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-mono"
                     />
                   </div>
+                  {(() => {
+                    const activeLine = selectedInvoice.lines.find(
+                      (ln) => ln.medicine_id === returnMedId
+                    )
+                    if (!activeLine || activeLine.batch_allocations.length <= 1) return null
+                    return (
+                      <select
+                        value={returnBatchId ?? ''}
+                        onChange={(e) => setReturnBatchId(Number(e.target.value))}
+                        aria-label="Select batch for return"
+                        className="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-mono text-[11px]"
+                      >
+                        {activeLine.batch_allocations.map((alloc) => (
+                          <option key={alloc.id} value={alloc.batch_id}>
+                            Batch {alloc.batch_number || `#${alloc.batch_id}`} (Allocated:{' '}
+                            {alloc.quantity_allocated})
+                          </option>
+                        ))}
+                      </select>
+                    )
+                  })()}
                   <input
                     type="text"
                     value={returnNotes}

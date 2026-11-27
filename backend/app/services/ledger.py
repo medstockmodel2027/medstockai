@@ -1,5 +1,6 @@
+from collections import defaultdict
 from datetime import date
-from typing import Optional
+from typing import Dict, List, Optional
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
@@ -253,7 +254,84 @@ def get_medicine_stock(
         total_stock=total_stock,
         available_stock=available_stock,
         expired_stock=expired_stock,
-        is_low_stock=available_stock <= medicine.reorder_level,
+        is_low_stock=(
+            medicine.is_active
+            and medicine.reorder_level > 0
+            and available_stock < medicine.reorder_level
+        ),
         batch_count=len(summaries),
         batches=summaries,
     )
+
+
+def list_all_medicine_stocks(
+    db: Session,
+    reference_date: Optional[date] = None,
+) -> List[MedicineStockResponse]:
+    """
+    Bulk-compute current stock summaries across all medicines in two SQL queries
+    (eliminating N+1 HTTP/SQL fan-out on frontend dashboard refresh).
+    """
+    ref = reference_date or date.today()
+    medicines = db.execute(
+        select(Medicine).order_by(Medicine.medicine_name.asc(), Medicine.id.asc())
+    ).scalars().all()
+    batches = db.execute(
+        select(Batch).order_by(Batch.expiry_date.asc(), Batch.id.asc())
+    ).scalars().all()
+
+    batches_by_med: Dict[int, List[Batch]] = defaultdict(list)
+    for b in batches:
+        batches_by_med[b.medicine_id].append(b)
+
+    results: List[MedicineStockResponse] = []
+    for medicine in medicines:
+        summaries = []
+        total_stock = 0
+        available_stock = 0
+        expired_stock = 0
+
+        for b in batches_by_med.get(medicine.id, []):
+            is_exp = b.is_expired(ref)
+            total_stock += b.current_stock
+            if is_exp:
+                expired_stock += b.current_stock
+            else:
+                available_stock += b.current_stock
+
+            summaries.append(
+                BatchStockSummary(
+                    batch_id=b.id,
+                    batch_number=b.batch_number,
+                    expiry_date=b.expiry_date,
+                    days_until_expiry=b.days_until_expiry(ref),
+                    is_expired=is_exp,
+                    expiry_status=b.calculate_expiry_status(ref),
+                    quantity_received=b.quantity_received,
+                    current_stock=b.current_stock,
+                    storage_location=b.storage_location,
+                )
+            )
+
+        results.append(
+            MedicineStockResponse(
+                medicine_id=medicine.id,
+                medicine_name=medicine.medicine_name,
+                brand_name=medicine.brand_name,
+                unit=medicine.unit,
+                reorder_level=medicine.reorder_level,
+                is_active=medicine.is_active,
+                total_stock=total_stock,
+                available_stock=available_stock,
+                expired_stock=expired_stock,
+                is_low_stock=(
+                    medicine.is_active
+                    and medicine.reorder_level > 0
+                    and available_stock < medicine.reorder_level
+                ),
+                batch_count=len(summaries),
+                batches=summaries,
+            )
+        )
+
+    return results

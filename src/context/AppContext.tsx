@@ -207,7 +207,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return
       }
 
-      const [medList, batchList, txList, purchaseList, salesList, riskListRes, riskSummaryRes] =
+      const [medList, batchList, txList, purchaseList, salesList, riskListRes, riskSummaryRes, stockResponses] =
         await Promise.all([
           fetchAllPages((skip, limit) => medstockApi.listMedicines({ skip, limit })),
           fetchAllPages((skip, limit) => medstockApi.listBatches({ skip, limit })),
@@ -221,11 +221,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           medstockApi.getRiskSummary({
             expiry_days: pharmacyProfile.nearExpiryThresholdDays,
           }),
+          medstockApi.listMedicineStocks(),
         ])
 
-      const stockResponses = await Promise.all(
-        medList.map((med) => medstockApi.getMedicineStock(med.id))
-      )
       const stockMap: Record<number, MedicineStockResponse> = {}
       stockResponses.forEach((s) => {
         stockMap[s.medicine_id] = s

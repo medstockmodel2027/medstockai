@@ -590,3 +590,47 @@ def test_download_sales_template_and_sample_csv(client, med_dolo, med_mox):
     assert prev.status_code == 200
     assert prev.json()["can_import"] is True
     assert prev.json()["total_rows"] == 2
+
+
+def test_cancel_invoice_after_partial_return_does_not_inflate_stock(client, db_session, med_dolo):
+    """
+    Phase 8 CRIT-01 regression test:
+    If 10 units are sold, 4 units are returned via RETURN, and the invoice is later cancelled,
+    only the remaining 6 units are reversed via SALE_CANCELLATION so total stock returns exactly to 100.
+    """
+    b = _seed_batch(client, med_dolo.id, "PARTIAL-RET-1", qty=100, exp_days=180)
+    conf = client.post(
+        "/api/sales/import/confirm",
+        json={
+            "invoices": [
+                {
+                    "invoice_number": "POS-PART-RET-1",
+                    "invoice_datetime": "2026-11-27T11:00:00",
+                    "lines": [{"medicine_id": med_dolo.id, "quantity": 10, "selling_price": "30.00"}],
+                }
+            ]
+        },
+    )
+    assert conf.status_code == 201
+    inv_id = conf.json()["invoices"][0]["id"]
+    assert db_session.get(Batch, b["id"]).current_stock == 90
+
+    # Customer returns 4 units -> stock becomes 94
+    ret = client.post(
+        f"/api/sales/{inv_id}/return",
+        json={"medicine_id": med_dolo.id, "batch_id": b["id"], "quantity": 4, "notes": "4 strips returned"},
+    )
+    assert ret.status_code == 201
+    assert db_session.get(Batch, b["id"]).current_stock == 94
+
+    # Cancel remaining bill -> reverses only remaining 6 units -> stock restores cleanly to 100 (never 104!)
+    canc = client.post(f"/api/sales/{inv_id}/cancel", json={"reason": "Balance returned"})
+    assert canc.status_code == 200
+    assert canc.json()["reversal_transactions"][0]["quantity"] == 6
+    db_session.expire_all()
+    assert db_session.get(Batch, b["id"]).current_stock == 100
+
+    # Verify reconciliation has zero discrepancy
+    recon = client.get("/api/reconciliation").json()
+    assert recon["discrepancy_batches"] == 0
+    assert recon["net_discrepancy"] == 0

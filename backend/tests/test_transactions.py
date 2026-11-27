@@ -631,3 +631,44 @@ def test_view_current_stock_for_medicine_and_batch(client, sample_medicine):
     # Missing medicine / batch -> 404
     assert client.get("/api/medicines/999999/stock").status_code == 404
     assert client.get("/api/batches/999999/stock").status_code == 404
+
+
+def test_is_low_stock_matches_risk_engine_threshold_boundary_and_bulk_stocks(
+    client, db_session
+):
+    """
+    Phase 8 HIGH-01 & HIGH-02 regression tests:
+    - is_low_stock is strictly `available_stock < reorder_level` (when active and reorder_level > 0),
+      matching /api/risks?category=LOW_STOCK consistently.
+    - GET /api/medicines/stocks returns bulk summaries identical to per-medicine endpoints.
+    """
+    from app.models.medicine import Medicine
+
+    med_at_threshold = Medicine(
+        medicine_name="At Threshold Med", unit="strip", reorder_level=10, is_active=True
+    )
+    med_zero_opt_out = Medicine(
+        medicine_name="No Reorder Rule Med", unit="strip", reorder_level=0, is_active=True
+    )
+    med_below = Medicine(
+        medicine_name="Below Threshold Med", unit="strip", reorder_level=10, is_active=True
+    )
+    db_session.add_all([med_at_threshold, med_zero_opt_out, med_below])
+    db_session.commit()
+
+    _create_batch_via_api(client, med_at_threshold.id, "EQ-10", qty=10, exp_days=120)
+    _create_batch_via_api(client, med_below.id, "LOW-9", qty=9, exp_days=120)
+
+    bulk = client.get("/api/medicines/stocks")
+    assert bulk.status_code == 200
+    by_id = {item["medicine_id"]: item for item in bulk.json()}
+
+    assert by_id[med_at_threshold.id]["is_low_stock"] is False
+    assert by_id[med_zero_opt_out.id]["is_low_stock"] is False
+    assert by_id[med_below.id]["is_low_stock"] is True
+
+    # Must match Risk Engine LOW_STOCK alerts 1:1
+    risks = client.get("/api/risks?category=LOW_STOCK").json()
+    risk_med_ids = {r["medicine_id"] for r in risks["items"]}
+    assert risk_med_ids == {med_below.id}
+    assert by_id[med_below.id] == client.get(f"/api/medicines/{med_below.id}/stock").json()

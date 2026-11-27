@@ -201,6 +201,9 @@ export const medstockApi = {
   getMedicineStock: (medicineId: number) =>
     request<MedicineStockResponse>(`/api/medicines/${medicineId}/stock`),
 
+  listMedicineStocks: () =>
+    request<MedicineStockResponse[]>('/api/medicines/stocks'),
+
   // Batch & Expiry
   listBatches: (params?: {
     skip?: number
