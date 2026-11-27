@@ -7,7 +7,10 @@ import type {
   BackendTransaction,
   BatchCreatePayload,
   DatabaseHealthResponse,
+  ForecastListResponse,
+  ForecastSummaryResponse,
   MedicineCreatePayload,
+  MedicineForecastResponse,
   MedicineStockResponse,
   PaginatedResponse,
   PurchaseImportConfirmRequest,
@@ -328,6 +331,35 @@ export const medstockApi = {
 
   getRiskById: (riskId: string) =>
     request<RiskItemResponse>(`/api/risks/${encodeURIComponent(riskId)}`),
+
+  // Medicine Demand Forecasting Engine
+  listForecasts: (params?: {
+    forecast_period?: number
+    lookback_days?: number
+    search?: string
+    reliability?: string
+    method?: string
+    sort_by?: string
+    skip?: number
+    limit?: number
+  }) => request<ForecastListResponse>('/api/forecasts', {}, params),
+
+  getForecastSummary: (params?: {
+    forecast_period?: number
+    lookback_days?: number
+    search?: string
+    reliability?: string
+    method?: string
+  }) => request<ForecastSummaryResponse>('/api/forecasts/summary', {}, params),
+
+  getForecastByMedicine: (
+    medicineId: number,
+    params?: {
+      forecast_period?: number
+      lookback_days?: number
+      method?: string
+    }
+  ) => request<MedicineForecastResponse>(`/api/forecasts/${medicineId}`, {}, params),
 }
 
 export function formatApiError(err: unknown): string {

@@ -1,0 +1,48 @@
+{
+  "description": "Sample Pharmacy Demand Forecasting scenarios spanning steady, trending, intermittent, spike-affected, missing-date, and insufficient-data medicines.",
+  "scenarios": [
+    {
+      "medicine": "Paracetamol 650mg (Dolo 650)",
+      "pattern": "Steady daily demand with slight weekend peak",
+      "lookback_days": 30,
+      "active_sale_days": 28,
+      "daily_range_units": [10, 16],
+      "expected_method": "MOVING_AVERAGE",
+      "expected_reliability": "HIGH"
+    },
+    {
+      "medicine": "Azithromycin 500mg (Azithral 500)",
+      "pattern": "Rising demand trend (+45% in last 7 days vs prior 23 days)",
+      "lookback_days": 30,
+      "active_sale_days": 26,
+      "early_daily_units": 4,
+      "recent_7d_units": 9,
+      "expected_method": "WEIGHTED_MOVING_AVERAGE",
+      "expected_trend": "RISING"
+    },
+    {
+      "medicine": "Metformin 500mg (Glycomet 500)",
+      "pattern": "Intermittent demand (10+ active sale days interleaved with zero-sale days)",
+      "lookback_days": 30,
+      "active_sale_days": 9,
+      "zero_sale_days": 21,
+      "expected_method": "EXPONENTIAL_SMOOTHING",
+      "is_intermittent": true
+    },
+    {
+      "medicine": "Oral Rehydration Salts (Electral)",
+      "pattern": "Steady ~5 units/day with 1 isolated 60-unit clinic spike",
+      "lookback_days": 30,
+      "isolated_spike_units": 60,
+      "spike_handling": "Detected and winsorized before calculating expected 7/15/30-day demand"
+    },
+    {
+      "medicine": "Cefixime 200mg (Taxim-O 200)",
+      "pattern": "Insufficient history (only 2 POS sale days recorded)",
+      "lookback_days": 30,
+      "active_sale_days": 2,
+      "expected_reliability": "INSUFFICIENT",
+      "expected_forecast_available": false
+    }
+  ]
+}

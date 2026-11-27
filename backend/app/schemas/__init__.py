@@ -59,6 +59,18 @@ from app.schemas.risk import (
     RiskSeverity,
     RiskSummaryResponse,
 )
+from app.schemas.forecast import (
+    AbnormalSpikeDetail,
+    DataCoverageMetrics,
+    DemandTrend,
+    ForecastDailyPoint,
+    ForecastListResponse,
+    ForecastMethod,
+    ForecastReliability,
+    ForecastSummaryResponse,
+    HistoricalDailySalePoint,
+    MedicineForecastResponse,
+)
 
 __all__ = [
     "ApiHealthResponse",
@@ -110,5 +122,15 @@ __all__ = [
     "RiskListResponse",
     "RiskSummaryResponse",
     "InsufficientDataNotice",
+    "ForecastMethod",
+    "ForecastReliability",
+    "DemandTrend",
+    "HistoricalDailySalePoint",
+    "ForecastDailyPoint",
+    "AbnormalSpikeDetail",
+    "DataCoverageMetrics",
+    "MedicineForecastResponse",
+    "ForecastListResponse",
+    "ForecastSummaryResponse",
 ]
 

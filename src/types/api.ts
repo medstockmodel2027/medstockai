@@ -482,3 +482,109 @@ export interface RiskSummaryResponse {
   insufficient_data_items: InsufficientDataNotice[]
   generated_at: string
 }
+
+export type ForecastMethod =
+  | 'AUTO'
+  | 'MOVING_AVERAGE'
+  | 'WEIGHTED_MOVING_AVERAGE'
+  | 'EXPONENTIAL_SMOOTHING'
+  | 'INSUFFICIENT_DATA'
+
+export type ForecastReliability = 'HIGH' | 'MEDIUM' | 'LOW' | 'INSUFFICIENT'
+
+export type DemandTrend = 'RISING' | 'STABLE' | 'DECLINING' | 'INSUFFICIENT_DATA'
+
+export interface HistoricalDailySalePoint {
+  date: string
+  quantity_sold: number
+  is_missing_day: boolean
+  is_spike: boolean
+}
+
+export interface ForecastDailyPoint {
+  date: string
+  predicted_quantity: number
+}
+
+export interface AbnormalSpikeDetail {
+  date: string
+  quantity_sold: number
+  winsorized_quantity: number
+  ratio_to_baseline: number
+}
+
+export interface DataCoverageMetrics {
+  lookback_days: number
+  observed_days: number
+  active_sale_days: number
+  zero_sale_days: number
+  missing_days: number
+  coverage_percent: number
+  first_activity_date: string | null
+  last_sale_date: string | null
+  is_intermittent: boolean
+}
+
+export interface MedicineForecastResponse {
+  medicine_id: number
+  medicine_name: string
+  brand_name: string | null
+  generic_name: string | null
+  category: string | null
+  unit: string
+  current_available_stock: number
+  reorder_level: number
+  forecast_period_days: number
+  forecast_available: boolean
+  forecasted_quantity: number | null
+  expected_7d_demand: number | null
+  expected_15d_demand: number | null
+  expected_30d_demand: number | null
+  historical_avg_daily_sales: number | null
+  raw_avg_daily_sales: number | null
+  total_units_sold_in_window: number
+  forecasting_method: ForecastMethod
+  method_estimates_daily: Record<string, number | null>
+  data_coverage: DataCoverageMetrics
+  reliability: ForecastReliability
+  reliability_reason: string
+  demand_trend: DemandTrend
+  trend_change_percent: number | null
+  weekly_pattern_note: string | null
+  abnormal_spikes: AbnormalSpikeDetail[]
+  explanation: string
+  historical_series: HistoricalDailySalePoint[]
+  forecast_series: ForecastDailyPoint[]
+  generated_at: string
+}
+
+export interface ForecastListResponse {
+  items: MedicineForecastResponse[]
+  total: number
+  skip: number
+  limit: number
+  forecast_period_days: number
+  lookback_days: number
+  backtesting_performed: boolean
+  backtesting_note: string
+  generated_at: string
+}
+
+export interface ForecastSummaryResponse {
+  total_medicines_evaluated: number
+  forecastable_medicines: number
+  insufficient_data_count: number
+  total_expected_7d_demand: number
+  total_expected_15d_demand: number
+  total_expected_30d_demand: number
+  forecast_period_days: number
+  total_expected_period_demand: number
+  by_reliability: Record<string, number>
+  by_trend: Record<string, number>
+  intermittent_medicines_count: number
+  spike_affected_medicines_count: number
+  medicines_with_stock_deficit: number
+  backtesting_performed: boolean
+  backtesting_note: string
+  generated_at: string
+}

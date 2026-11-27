@@ -37,6 +37,7 @@ backend/
 │   │   └── routes/
 │   │       ├── __init__.py
 │   │       ├── batches.py        # Batch & expiry endpoints + batch stock summary
+│   │       ├── forecasts.py      # Phase 5 statistical Demand Forecasting endpoints (/api/forecasts)
 │   │       ├── health.py         # GET /api/health and GET /api/health/db
 │   │       ├── medicines.py      # Medicine Master CRUD + medicine stock summary
 │   │       ├── purchases.py      # Purchase Invoice CSV preview, confirm, & template endpoints
@@ -57,6 +58,7 @@ backend/
 │   ├── schemas/
 │   │   ├── __init__.py
 │   │   ├── batch.py              # Batch request/response schemas
+│   │   ├── forecast.py           # Statistical Demand Forecast & coverage schemas
 │   │   ├── health.py             # Health response schemas
 │   │   ├── medicine.py           # Medicine Master request/response schemas
 │   │   ├── purchase.py           # Purchase CSV preview, confirm, & invoice response schemas
@@ -65,11 +67,13 @@ backend/
 │   │   └── transaction.py        # Ledger transaction & stock summary schemas
 │   └── services/
 │       ├── __init__.py
+│       ├── forecast_engine.py    # Deterministic Phase 5 Demand Forecasting Engine
 │       ├── ledger.py             # Atomic stock locking, validation, and ledger posting
 │       ├── purchase_import.py    # Two-stage purchase CSV preview & atomic import confirmation
 │       ├── risk_engine.py        # Deterministic Phase 4 Pharmacy Risk Detection Engine
 │       └── sales_import.py       # Two-stage sales CSV preview, FEFO allocation, cancel & return
 ├── samples/
+│   ├── forecast_sample_data.json      # Sample demand forecasting scenarios across patterns
 │   ├── purchase_invoice_sample.csv    # Sample valid multi-line purchase invoice CSV
 │   ├── purchase_invoice_template.csv  # Standard UTF-8 purchase CSV header template
 │   ├── risk_sample_data.json          # Sample test dataset across all 5 risk categories
@@ -78,6 +82,7 @@ backend/
 ├── tests/
 │   ├── __init__.py
 │   ├── test_batches.py           # Batch registration, FEFO, expiry, & immutability tests
+│   ├── test_forecasts.py         # Phase 5 MA, WMA, SES, intermittent, spike, & missing-date tests
 │   ├── test_health.py            # Unit & integration tests for health, CORS, & credential masking
 │   ├── test_medicines.py         # Medicine Master CRUD, validation, & duplicate tests
 │   ├── test_migrations.py        # Alembic upgrade, backfill, & legacy batch preservation tests
@@ -666,6 +671,33 @@ Sample dataset scenarios for testing all 5 categories are documented in `backend
 
 ---
 
+## 📈 Phase 5: Medicine Demand Forecasting Engine (`/api/forecasts`)
+
+Read-only, explainable statistical forecasting (`backend/app/services/forecast_engine.py`) built from actual imported POS `SalesInvoice` dates (`import_status == 'COMPLETED'`) and `InventoryTransaction` (`SALE`) history. Formal walk-forward historical backtesting has **not** been executed in this phase (`backtesting_performed: false`).
+
+### Methods, Missing Data & Reliability Rules
+- **Statistical Baselines:** Simple Moving Average (`MOVING_AVERAGE`), Linearly Weighted Moving Average (`WEIGHTED_MOVING_AVERAGE`), and Simple Exponential Smoothing (`EXPONENTIAL_SMOOTHING`, `alpha = 0.30` regular / `0.25` intermittent) with Mon–Sun day-of-week normalization when `>= 14` observed days exist.
+- **Missing Dates & Pre-Stock Exclusion:** Pre-stock days and store-wide interior blackout gaps (`>= 5` consecutive days with zero store-wide sales) are excluded from the observed denominator rather than treated as zero sales.
+- **Spike Winsorization:** Isolated single-day surges (`>= 10` units and `>= 3x` median/mean baseline) are flagged in `abnormal_spikes` and winsorized before forecasting.
+- **Documented Reliability Tiers:** `INSUFFICIENT` (`< 3` sale days or `< 7` observed days — forecast withheld), `HIGH` (`>= 21` observed days, `>= 12` sale days, `>= 80%` coverage, `CV < 0.75`), `MEDIUM` (`>= 14` observed days, `>= 6` sale days, `>= 50%` coverage), and `LOW` (all other forecastable series).
+
+### Forecast Endpoints (Windows PowerShell)
+
+```powershell
+# 1. List 15-day forecasts sorted by highest expected demand
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/forecasts?forecast_period=15&sort_by=expected_demand"
+
+# 2. Fetch summary KPIs across reliability tiers and horizons
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/forecasts/summary?forecast_period=30"
+
+# 3. Inspect single medicine forecast & time series
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/forecasts/1?forecast_period=7&method=AUTO"
+```
+
+Sample scenarios are documented in `backend/samples/forecast_sample_data.json`.
+
+---
+
 ## 🗄️ Database Schema Evolution & Alembic Migrations
 
 MedStock AI uses **Alembic** to manage database schema evolution safely across development and production environments.
@@ -736,6 +768,9 @@ $env:PYTHONPATH="backend"
 
 # Run only Phase 4 Risk Detection Engine tests:
 .\backend\venv\Scripts\python.exe -m pytest backend/tests/test_risks.py -v
+
+# Run only Phase 5 Demand Forecasting Engine tests:
+.\backend\venv\Scripts\python.exe -m pytest backend/tests/test_forecasts.py -v
 
 # Run only Alembic migration tests:
 .\backend\venv\Scripts\python.exe -m pytest backend/tests/test_migrations.py -v
