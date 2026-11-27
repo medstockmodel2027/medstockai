@@ -71,6 +71,12 @@ from app.schemas.forecast import (
     HistoricalDailySalePoint,
     MedicineForecastResponse,
 )
+from app.schemas.purchase_recommendation import (
+    PurchaseRecommendationItem,
+    PurchaseRecommendationListResponse,
+    PurchaseRecommendationSummaryResponse,
+    RecommendationUrgency,
+)
 
 __all__ = [
     "ApiHealthResponse",
@@ -132,5 +138,9 @@ __all__ = [
     "MedicineForecastResponse",
     "ForecastListResponse",
     "ForecastSummaryResponse",
+    "RecommendationUrgency",
+    "PurchaseRecommendationItem",
+    "PurchaseRecommendationListResponse",
+    "PurchaseRecommendationSummaryResponse",
 ]
 

@@ -29,6 +29,15 @@ class Medicine(Base):
 
     __table_args__ = (
         CheckConstraint("reorder_level >= 0", name="chk_medicines_reorder_level_non_negative"),
+        CheckConstraint(
+            "max_stock_level IS NULL OR max_stock_level >= 0",
+            name="chk_medicines_max_stock_non_negative",
+        ),
+        CheckConstraint("pack_size >= 1", name="chk_medicines_pack_size_positive"),
+        CheckConstraint(
+            "supplier_lead_time_days IS NULL OR supplier_lead_time_days >= 0",
+            name="chk_medicines_lead_time_non_negative",
+        ),
         Index("ix_medicines_name_brand", "medicine_name", "brand_name"),
     )
 
@@ -46,8 +55,16 @@ class Medicine(Base):
     # Dispensing & Packaging Unit
     unit: Mapped[str] = mapped_column(String(50), nullable=False, default="strip")
 
-    # Inventory Threshold
+    # Inventory Thresholds & Replenishment Planning Parameters
     reorder_level: Mapped[int] = mapped_column(Integer, nullable=False, default=10)
+    max_stock_level: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=None)
+    pack_size: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    supplier_lead_time_days: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True, default=None
+    )
+    preferred_supplier: Mapped[Optional[str]] = mapped_column(
+        String(255), nullable=True, default=None
+    )
 
     # Lifecycle Status
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)

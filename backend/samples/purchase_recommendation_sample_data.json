@@ -1,0 +1,52 @@
+{
+  "description": "Sample Purchase Recommendation scenarios covering urgent replenishment, pack-size rounding, incoming PO credit, near-expiry discounting, dead stock, overstock, and insufficient history.",
+  "configuration_defaults": {
+    "planning_horizon_days": 15,
+    "default_lead_time_days": 3,
+    "safety_stock_days": 3,
+    "near_expiry_days": 30
+  },
+  "scenarios": [
+    {
+      "medicine": "Azithromycin 500mg (Azithral 500)",
+      "pack_size": 10,
+      "supplier_lead_time_days": 4,
+      "usable_stock": 12,
+      "avg_daily_demand": 6.0,
+      "reorder_point": 42.0,
+      "target_stock_15d": 108.0,
+      "expected_urgency": "URGENT",
+      "expected_suggested_quantity": 100
+    },
+    {
+      "medicine": "Amoxicillin 500mg (Mox 500)",
+      "usable_stock": 40,
+      "pending_incoming_po": 60,
+      "effective_stock": 100,
+      "expected_urgency": "NO_PURCHASE_REQUIRED"
+    },
+    {
+      "medicine": "Slow Syrup Dead Stock",
+      "usable_stock": 55,
+      "days_without_sales": 95,
+      "is_dead_stock": true,
+      "expected_urgency": "NO_PURCHASE_REQUIRED",
+      "expected_suggested_quantity": 0
+    },
+    {
+      "medicine": "Overstocked Tablet",
+      "usable_stock": 400,
+      "max_stock_level": 200,
+      "is_overstock": true,
+      "expected_urgency": "NO_PURCHASE_REQUIRED",
+      "expected_suggested_quantity": 0
+    },
+    {
+      "medicine": "Unproven New Medicine",
+      "sales_history_days": 0,
+      "reorder_level": 0,
+      "expected_urgency": "REVIEW_DATA",
+      "expected_suggested_quantity": 0
+    }
+  ]
+}

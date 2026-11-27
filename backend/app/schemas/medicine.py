@@ -37,6 +37,27 @@ class MedicineBase(BaseModel):
         ge=0,
         description="Minimum inventory unit threshold triggering reorder warnings (must be >= 0)",
     )
+    max_stock_level: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="Optional medicine-specific maximum stock cap (must be >= 0 when provided)",
+    )
+    pack_size: int = Field(
+        default=1,
+        ge=1,
+        description="Valid supplier purchase pack multiple (defaults to 1 unit)",
+    )
+    supplier_lead_time_days: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=120,
+        description="Optional medicine-specific supplier lead time in days",
+    )
+    preferred_supplier: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="Optional preferred distributor/supplier name",
+    )
     is_active: bool = Field(
         default=True,
         description="Active status of the SKU (set to False upon soft deactivation)",
@@ -58,7 +79,7 @@ class MedicineCreate(MedicineBase):
             return trimmed
         return v
 
-    @field_validator("brand_name", "generic_name", "category", mode="before")
+    @field_validator("brand_name", "generic_name", "category", "preferred_supplier", mode="before")
     @classmethod
     def clean_optional_strings(cls, v: Optional[str]) -> Optional[str]:
         if isinstance(v, str):
@@ -80,6 +101,10 @@ class MedicineUpdate(BaseModel):
     category: Optional[str] = Field(default=None, max_length=100)
     unit: Optional[str] = Field(default=None, min_length=1, max_length=50)
     reorder_level: Optional[int] = Field(default=None, ge=0)
+    max_stock_level: Optional[int] = Field(default=None, ge=0)
+    pack_size: Optional[int] = Field(default=None, ge=1)
+    supplier_lead_time_days: Optional[int] = Field(default=None, ge=0, le=120)
+    preferred_supplier: Optional[str] = Field(default=None, max_length=255)
     is_active: Optional[bool] = Field(default=None)
 
     @model_validator(mode="before")
@@ -91,6 +116,7 @@ class MedicineUpdate(BaseModel):
                 "medicine_name": "medicine_name cannot be null.",
                 "unit": "unit cannot be null.",
                 "reorder_level": "reorder_level cannot be null.",
+                "pack_size": "pack_size cannot be null.",
                 "is_active": "is_active cannot be null.",
             }
             for field, err_msg in non_nullable_fields.items():
@@ -110,7 +136,7 @@ class MedicineUpdate(BaseModel):
             return trimmed
         return v
 
-    @field_validator("brand_name", "generic_name", "category", mode="before")
+    @field_validator("brand_name", "generic_name", "category", "preferred_supplier", mode="before")
     @classmethod
     def clean_optional_update_strings(cls, v: Optional[str]) -> Optional[str]:
         if v is not None and isinstance(v, str):

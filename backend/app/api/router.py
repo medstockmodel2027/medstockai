@@ -1,5 +1,15 @@
 from fastapi import APIRouter
-from app.api.routes import batches, forecasts, health, medicines, purchases, risks, sales, transactions
+from app.api.routes import (
+    batches,
+    forecasts,
+    health,
+    medicines,
+    purchase_recommendations,
+    purchases,
+    risks,
+    sales,
+    transactions,
+)
 
 api_router = APIRouter()
 api_router.include_router(health.router)
@@ -10,4 +20,5 @@ api_router.include_router(purchases.router)
 api_router.include_router(sales.router)
 api_router.include_router(risks.router)
 api_router.include_router(forecasts.router)
+api_router.include_router(purchase_recommendations.router)
 

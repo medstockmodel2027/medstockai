@@ -36,6 +36,10 @@ export interface BackendMedicine {
   category: string | null
   unit: string
   reorder_level: number
+  max_stock_level?: number | null
+  pack_size?: number
+  supplier_lead_time_days?: number | null
+  preferred_supplier?: string | null
   is_active: boolean
   created_at: string
   updated_at: string
@@ -48,6 +52,10 @@ export interface MedicineCreatePayload {
   category?: string | null
   unit: string
   reorder_level: number
+  max_stock_level?: number | null
+  pack_size?: number
+  supplier_lead_time_days?: number | null
+  preferred_supplier?: string | null
   is_active?: boolean
 }
 
@@ -586,5 +594,99 @@ export interface ForecastSummaryResponse {
   medicines_with_stock_deficit: number
   backtesting_performed: boolean
   backtesting_note: string
+  generated_at: string
+}
+
+export type RecommendationUrgency =
+  | 'URGENT'
+  | 'PURCHASE_SOON'
+  | 'NORMAL'
+  | 'NO_PURCHASE_REQUIRED'
+  | 'REVIEW_DATA'
+
+export interface PurchaseRecommendationItem {
+  medicine_id: number
+  medicine_name: string
+  brand_name: string | null
+  generic_name: string | null
+  category: string | null
+  unit: string
+  current_usable_stock: number
+  expired_stock: number
+  near_expiry_stock: number
+  incoming_stock: number
+  likely_to_expire_units: number
+  effective_available_stock: number
+  reorder_level: number
+  max_stock_level: number | null
+  pack_size: number
+  planning_horizon_days: number
+  average_daily_demand: number | null
+  expected_demand: number | null
+  expected_7d_demand: number | null
+  expected_15d_demand: number | null
+  expected_30d_demand: number | null
+  forecast_reliability: string
+  forecasting_method: string
+  supplier_name: string | null
+  supplier_source: string
+  supplier_lead_time_days: number
+  lead_time_is_default: boolean
+  lead_time_source: string
+  safety_stock: number
+  lead_time_demand: number
+  reorder_point: number
+  target_stock: number
+  raw_recommended_quantity: number
+  suggested_purchase_quantity: number
+  unit_cost: string | null
+  estimated_purchase_cost: string | null
+  cost_available: boolean
+  urgency: RecommendationUrgency
+  risk_level: string
+  recommended_timing: string
+  is_dead_stock: boolean
+  is_overstock: boolean
+  manual_rule_applied: boolean
+  missing_data_flags: string[]
+  warnings: string[]
+  explanation: string
+  generated_at: string
+}
+
+export interface PurchaseRecommendationListResponse {
+  items: PurchaseRecommendationItem[]
+  total: number
+  skip: number
+  limit: number
+  planning_horizon_days: number
+  default_lead_time_days: number
+  safety_stock_days: number
+  near_expiry_days: number
+  automatic_ordering_enabled: boolean
+  advisory_note: string
+  generated_at: string
+}
+
+export interface PurchaseRecommendationSummaryResponse {
+  total_medicines_evaluated: number
+  medicines_requiring_purchase: number
+  urgent_count: number
+  purchase_soon_count: number
+  normal_count: number
+  no_purchase_required_count: number
+  review_data_count: number
+  dead_stock_count: number
+  overstock_count: number
+  total_suggested_units: number
+  total_estimated_purchase_value: string
+  items_missing_cost_count: number
+  items_using_default_lead_time: number
+  by_urgency: Record<string, number>
+  planning_horizon_days: number
+  default_lead_time_days: number
+  safety_stock_days: number
+  near_expiry_days: number
+  automatic_ordering_enabled: boolean
   generated_at: string
 }

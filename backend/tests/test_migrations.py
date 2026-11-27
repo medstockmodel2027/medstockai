@@ -44,6 +44,10 @@ def test_alembic_clean_upgrade_to_head(alembic_config_for_test):
         # Verify medicines columns
         med_cols = [c["name"] for c in inspector.get_columns("medicines")]
         assert "canonical_key" in med_cols
+        assert "max_stock_level" in med_cols
+        assert "pack_size" in med_cols
+        assert "supplier_lead_time_days" in med_cols
+        assert "preferred_supplier" in med_cols
 
         # Verify batches columns
         batch_cols = [c["name"] for c in inspector.get_columns("batches")]

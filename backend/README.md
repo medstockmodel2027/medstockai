@@ -27,7 +27,8 @@ backend/
 │       ├── 0003_create_batches_table.py
 │       ├── 0004_create_inventory_transactions_table.py
 │       ├── 0005_create_purchase_invoices_tables.py
-│       └── 0006_create_sales_invoices_tables.py
+│       ├── 0006_create_sales_invoices_tables.py
+│       └── 0007_add_planning_fields_to_medicines.py
 ├── app/
 │   ├── __init__.py               # Package metadata and version (v0.1.0)
 │   ├── main.py                   # FastAPI app factory, CORS, exception handlers, lifespan
@@ -40,6 +41,7 @@ backend/
 │   │       ├── forecasts.py      # Phase 5 statistical Demand Forecasting endpoints (/api/forecasts)
 │   │       ├── health.py         # GET /api/health and GET /api/health/db
 │   │       ├── medicines.py      # Medicine Master CRUD + medicine stock summary
+│   │       ├── purchase_recommendations.py # Phase 6 Purchase Recommendation endpoints
 │   │       ├── purchases.py      # Purchase Invoice CSV preview, confirm, & template endpoints
 │   │       ├── risks.py          # Phase 4 Pharmacy Risk Detection Engine endpoints (/api/risks)
 │   │       ├── sales.py          # Sales / POS CSV import, FEFO allocation, cancel & return endpoints
@@ -62,6 +64,7 @@ backend/
 │   │   ├── health.py             # Health response schemas
 │   │   ├── medicine.py           # Medicine Master request/response schemas
 │   │   ├── purchase.py           # Purchase CSV preview, confirm, & invoice response schemas
+│   │   ├── purchase_recommendation.py # Phase 6 Purchase Recommendation schemas
 │   │   ├── risk.py               # Pharmacy Risk Detection response & summary schemas
 │   │   ├── sales.py              # Sales CSV preview, confirm, FEFO, cancel, & return schemas
 │   │   └── transaction.py        # Ledger transaction & stock summary schemas
@@ -70,12 +73,14 @@ backend/
 │       ├── forecast_engine.py    # Deterministic Phase 5 Demand Forecasting Engine
 │       ├── ledger.py             # Atomic stock locking, validation, and ledger posting
 │       ├── purchase_import.py    # Two-stage purchase CSV preview & atomic import confirmation
+│       ├── purchase_recommendations.py # Phase 6 Intelligent Purchase Recommendation Engine
 │       ├── risk_engine.py        # Deterministic Phase 4 Pharmacy Risk Detection Engine
 │       └── sales_import.py       # Two-stage sales CSV preview, FEFO allocation, cancel & return
 ├── samples/
 │   ├── forecast_sample_data.json      # Sample demand forecasting scenarios across patterns
 │   ├── purchase_invoice_sample.csv    # Sample valid multi-line purchase invoice CSV
 │   ├── purchase_invoice_template.csv  # Standard UTF-8 purchase CSV header template
+│   ├── purchase_recommendation_sample_data.json # Sample replenishment planning scenarios
 │   ├── risk_sample_data.json          # Sample test dataset across all 5 risk categories
 │   ├── sales_invoice_sample.csv       # Sample valid POS sales CSV
 │   └── sales_invoice_template.csv     # Standard UTF-8 sales CSV header template
@@ -87,6 +92,7 @@ backend/
 │   ├── test_medicines.py         # Medicine Master CRUD, validation, & duplicate tests
 │   ├── test_migrations.py        # Alembic upgrade, backfill, & legacy batch preservation tests
 │   ├── test_purchase_imports.py  # Purchase CSV preview, confirm, free qty, idempotency, & rollback tests
+│   ├── test_purchase_recommendations.py # Phase 6 ROP, safety stock, incoming PO, pack rounding, & overstock tests
 │   ├── test_risks.py             # Phase 4 Risk Engine tests across all 5 categories & filtering
 │   ├── test_sales_imports.py     # Sales CSV preview, FEFO, expired exclusion, cancel & return tests
 │   └── test_transactions.py      # Phase 4 ledger, locking/rollback, idempotency, & stock tests
@@ -695,6 +701,34 @@ Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/forecasts/1?foreca
 ```
 
 Sample scenarios are documented in `backend/samples/forecast_sample_data.json`.
+
+---
+
+## 🛒 Phase 6: Intelligent Purchase Recommendation Engine (`/api/purchase-recommendations`)
+
+Advisory replenishment proposal engine (`backend/app/services/purchase_recommendations.py`) combining usable non-expired batch stock, unconsumable near-expiry adjustments, incoming `PENDING` purchase orders, statistical demand forecasts, supplier lead time, and risk flags. **Never places automated orders or mutates inventory.**
+
+### Replenishment Formulas & Rules
+- **Safety Stock:** `average_daily_demand * safety_stock_days` (default `3` days).
+- **Reorder Point (ROP):** `max((average_daily_demand * supplier_lead_time_days) + Safety Stock, medicine.reorder_level)`. When `medicine.supplier_lead_time_days` is unset, applies configurable `default_lead_time_days` (default `3`) and sets `lead_time_is_default = true`.
+- **Target Stock:** `Expected Demand + Safety Stock`, capped at `medicine.max_stock_level` when configured.
+- **Effective Available Stock:** `(current_usable_stock - likely_to_expire_units) + incoming_pending_po_stock` (strictly excludes expired batches).
+- **Suggested Quantity:** `max(0, Target Stock - Effective Stock)` rounded up to `medicine.pack_size`; suppressed (`0`) for inactive SKUs, dead stock, overstock, or zero demand, and withheld (`REVIEW_DATA`) on insufficient sales history unless a manual `reorder_level` threshold deficit triggers replenishment.
+
+### Endpoints (Windows PowerShell)
+
+```powershell
+# 1. List 15-day purchase recommendations (configurable lead time & safety stock defaults)
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/purchase-recommendations?planning_horizon_days=15&default_lead_time_days=3&safety_stock_days=3"
+
+# 2. Fetch replenishment KPIs & estimated spend summary
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/purchase-recommendations/summary"
+
+# 3. Inspect single-medicine calculation breakdown
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/purchase-recommendations/1"
+```
+
+Sample scenarios are in `backend/samples/purchase_recommendation_sample_data.json` and migration `0007_medicine_planning_fields` adds optional `max_stock_level`, `pack_size`, `supplier_lead_time_days`, and `preferred_supplier` columns on `medicines`.
 
 ---
 

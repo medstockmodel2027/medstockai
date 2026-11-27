@@ -15,6 +15,9 @@ import type {
   PaginatedResponse,
   PurchaseImportConfirmRequest,
   PurchaseImportPreviewResponse,
+  PurchaseRecommendationItem,
+  PurchaseRecommendationListResponse,
+  PurchaseRecommendationSummaryResponse,
   RiskItemResponse,
   RiskListResponse,
   RiskSummaryResponse,
@@ -360,6 +363,61 @@ export const medstockApi = {
       method?: string
     }
   ) => request<MedicineForecastResponse>(`/api/forecasts/${medicineId}`, {}, params),
+
+  // Intelligent Purchase Recommendation Engine
+  listPurchaseRecommendations: (params?: {
+    planning_horizon_days?: number
+    default_lead_time_days?: number
+    safety_stock_days?: number
+    near_expiry_days?: number
+    lookback_days?: number
+    urgency?: string
+    medicine_id?: number
+    supplier?: string
+    min_estimated_value?: number
+    max_estimated_value?: number
+    skip?: number
+    limit?: number
+  }) =>
+    request<PurchaseRecommendationListResponse>(
+      '/api/purchase-recommendations',
+      {},
+      params
+    ),
+
+  getPurchaseRecommendationSummary: (params?: {
+    planning_horizon_days?: number
+    default_lead_time_days?: number
+    safety_stock_days?: number
+    near_expiry_days?: number
+    lookback_days?: number
+    urgency?: string
+    medicine_id?: number
+    supplier?: string
+    min_estimated_value?: number
+    max_estimated_value?: number
+  }) =>
+    request<PurchaseRecommendationSummaryResponse>(
+      '/api/purchase-recommendations/summary',
+      {},
+      params
+    ),
+
+  getPurchaseRecommendationForMedicine: (
+    medicineId: number,
+    params?: {
+      planning_horizon_days?: number
+      default_lead_time_days?: number
+      safety_stock_days?: number
+      near_expiry_days?: number
+      lookback_days?: number
+    }
+  ) =>
+    request<PurchaseRecommendationItem>(
+      `/api/purchase-recommendations/${medicineId}`,
+      {},
+      params
+    ),
 }
 
 export function formatApiError(err: unknown): string {
