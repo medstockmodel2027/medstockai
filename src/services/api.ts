@@ -12,6 +12,9 @@ import type {
   PaginatedResponse,
   PurchaseImportConfirmRequest,
   PurchaseImportPreviewResponse,
+  RiskItemResponse,
+  RiskListResponse,
+  RiskSummaryResponse,
   SalesCancelResponse,
   SalesImportConfirmRequest,
   SalesImportConfirmResponse,
@@ -295,6 +298,36 @@ export const medstockApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // Pharmacy Risk Detection Engine
+  listRisks: (params?: {
+    category?: string
+    severity?: string
+    medicine_id?: number
+    start_date?: string
+    end_date?: string
+    expiry_days?: number
+    dead_stock_days?: number
+    sales_lookback_days?: number
+    stockout_horizon_days?: number
+    skip?: number
+    limit?: number
+  }) => request<RiskListResponse>('/api/risks', {}, params),
+
+  getRiskSummary: (params?: {
+    category?: string
+    severity?: string
+    medicine_id?: number
+    start_date?: string
+    end_date?: string
+    expiry_days?: number
+    dead_stock_days?: number
+    sales_lookback_days?: number
+    stockout_horizon_days?: number
+  }) => request<RiskSummaryResponse>('/api/risks/summary', {}, params),
+
+  getRiskById: (riskId: string) =>
+    request<RiskItemResponse>(`/api/risks/${encodeURIComponent(riskId)}`),
 }
 
 export function formatApiError(err: unknown): string {

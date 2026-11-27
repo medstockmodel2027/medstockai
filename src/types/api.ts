@@ -418,3 +418,67 @@ export interface SalesReturnResponse {
   invoice_number: string
   transaction: BackendTransaction
 }
+
+export type RiskCategory =
+  | 'EXPIRY'
+  | 'LOW_STOCK'
+  | 'STOCKOUT'
+  | 'DEAD_STOCK'
+  | 'ABNORMAL_MOVEMENT'
+
+export type RiskSeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
+
+export interface RiskItemResponse {
+  risk_id: string
+  category: RiskCategory
+  severity: RiskSeverity
+  risk_score: number
+  medicine_id: number
+  medicine_name: string
+  brand_name: string | null
+  batch_id: number | null
+  batch_number: string | null
+  current_quantity: number
+  estimated_financial_impact: string | null
+  explanation: string
+  recommended_action: string
+  detected_at: string
+  metadata: Record<string, unknown>
+}
+
+export interface InsufficientDataNotice {
+  medicine_id: number
+  medicine_name: string
+  brand_name: string | null
+  available_stock: number
+  sale_transactions_in_window: number
+  lookback_days: number
+  reason: string
+}
+
+export interface RiskListResponse {
+  items: RiskItemResponse[]
+  total: number
+  skip: number
+  limit: number
+  insufficient_data_items: InsufficientDataNotice[]
+  generated_at: string
+}
+
+export interface RiskSummaryResponse {
+  total_active_risks: number
+  critical_and_high_count: number
+  by_severity: Record<string, number>
+  by_category: Record<string, number>
+  total_financial_exposure: string
+  expiry_exposure_amount: string
+  dead_stock_exposure_amount: string
+  expiry_count: number
+  low_stock_count: number
+  stockout_count: number
+  dead_stock_count: number
+  abnormal_movement_count: number
+  insufficient_data_count: number
+  insufficient_data_items: InsufficientDataNotice[]
+  generated_at: string
+}

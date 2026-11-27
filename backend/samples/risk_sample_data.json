@@ -1,0 +1,57 @@
+{
+  "description": "Sample test dataset illustrating all 5 deterministic risk categories evaluated by GET /api/risks.",
+  "scoring_bands": {
+    "CRITICAL": "85-100",
+    "HIGH": "65-84",
+    "MEDIUM": "40-64",
+    "LOW": "1-39"
+  },
+  "scenarios": [
+    {
+      "category": "EXPIRY",
+      "medicine_name": "Paracetamol 650mg",
+      "brand_name": "Dolo 650",
+      "batch_number": "DOLO-EXP-01",
+      "days_until_expiry": -5,
+      "current_stock": 25,
+      "purchase_price": "22.50",
+      "expected_severity": "CRITICAL",
+      "expected_risk_id_pattern": "EXPIRY-BATCH-<id>"
+    },
+    {
+      "category": "LOW_STOCK",
+      "medicine_name": "Amoxicillin 500mg",
+      "brand_name": "Mox 500",
+      "reorder_level": 20,
+      "available_stock": 4,
+      "expected_severity": "HIGH",
+      "expected_risk_id_pattern": "LOW_STOCK-MED-<id>"
+    },
+    {
+      "category": "STOCKOUT",
+      "medicine_name": "Cetirizine 10mg",
+      "brand_name": "Cetzine",
+      "available_stock": 8,
+      "sales_in_last_7_days": [
+        { "days_ago": 5, "quantity": 15 },
+        { "days_ago": 1, "quantity": 13 }
+      ],
+      "expected_severity": "CRITICAL",
+      "note": "Requires >= 2 SALE transactions in lookback window; otherwise placed in insufficient_data_items."
+    },
+    {
+      "category": "DEAD_STOCK",
+      "medicine_name": "Vitamin B-Complex",
+      "available_stock": 60,
+      "days_since_last_sale_or_purchase": 95,
+      "expected_severity": "HIGH_OR_CRITICAL"
+    },
+    {
+      "category": "ABNORMAL_MOVEMENT",
+      "medicine_name": "Pantoprazole 40mg",
+      "manual_adjustments_in_30d": [-25, 4, -12],
+      "expected_severity": "CRITICAL",
+      "note": "Flagged for physical audit verification without classifying as theft or fraud."
+    }
+  ]
+}

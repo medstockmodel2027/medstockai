@@ -40,6 +40,7 @@ backend/
 │   │       ├── health.py         # GET /api/health and GET /api/health/db
 │   │       ├── medicines.py      # Medicine Master CRUD + medicine stock summary
 │   │       ├── purchases.py      # Purchase Invoice CSV preview, confirm, & template endpoints
+│   │       ├── risks.py          # Phase 4 Pharmacy Risk Detection Engine endpoints (/api/risks)
 │   │       ├── sales.py          # Sales / POS CSV import, FEFO allocation, cancel & return endpoints
 │   │       └── transactions.py   # Append-only Inventory Transaction Ledger endpoints
 │   ├── core/
@@ -59,16 +60,19 @@ backend/
 │   │   ├── health.py             # Health response schemas
 │   │   ├── medicine.py           # Medicine Master request/response schemas
 │   │   ├── purchase.py           # Purchase CSV preview, confirm, & invoice response schemas
+│   │   ├── risk.py               # Pharmacy Risk Detection response & summary schemas
 │   │   ├── sales.py              # Sales CSV preview, confirm, FEFO, cancel, & return schemas
 │   │   └── transaction.py        # Ledger transaction & stock summary schemas
 │   └── services/
 │       ├── __init__.py
 │       ├── ledger.py             # Atomic stock locking, validation, and ledger posting
 │       ├── purchase_import.py    # Two-stage purchase CSV preview & atomic import confirmation
+│       ├── risk_engine.py        # Deterministic Phase 4 Pharmacy Risk Detection Engine
 │       └── sales_import.py       # Two-stage sales CSV preview, FEFO allocation, cancel & return
 ├── samples/
 │   ├── purchase_invoice_sample.csv    # Sample valid multi-line purchase invoice CSV
 │   ├── purchase_invoice_template.csv  # Standard UTF-8 purchase CSV header template
+│   ├── risk_sample_data.json          # Sample test dataset across all 5 risk categories
 │   ├── sales_invoice_sample.csv       # Sample valid POS sales CSV
 │   └── sales_invoice_template.csv     # Standard UTF-8 sales CSV header template
 ├── tests/
@@ -78,6 +82,7 @@ backend/
 │   ├── test_medicines.py         # Medicine Master CRUD, validation, & duplicate tests
 │   ├── test_migrations.py        # Alembic upgrade, backfill, & legacy batch preservation tests
 │   ├── test_purchase_imports.py  # Purchase CSV preview, confirm, free qty, idempotency, & rollback tests
+│   ├── test_risks.py             # Phase 4 Risk Engine tests across all 5 categories & filtering
 │   ├── test_sales_imports.py     # Sales CSV preview, FEFO, expired exclusion, cancel & return tests
 │   └── test_transactions.py      # Phase 4 ledger, locking/rollback, idempotency, & stock tests
 ├── .env.example                  # Environment configuration template with placeholders
@@ -630,6 +635,37 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/sales/1/return" `
 
 ---
 
+## 🛡️ Phase 4: Pharmacy Risk Detection Engine (`/api/risks`)
+
+Read-only, deterministic risk evaluation engine powered directly by `Medicine`, `Batch`, and `InventoryTransaction` records (`backend/app/services/risk_engine.py`). It never modifies stock, never uses ML/black-box guesses, and never labels inventory activity as theft or fraud.
+
+### Detected Categories & Deterministic Scoring (`0–100`)
+
+| Category | Scope & Evaluation Rule | Severity Thresholds |
+| :--- | :--- | :--- |
+| **`EXPIRY`** | Evaluates each batch with `current_stock > 0` expiring within `expiry_days` (default `90`). Uses the tightest bucket per batch (`<=0`, `<=30`, `<=60`, `<=90` days) to emit a single `EXPIRY-BATCH-{batch_id}` alert. Financial impact = `current_stock * purchase_price`. | `>= 85`: `CRITICAL`<br>`65–84`: `HIGH`<br>`40–64`: `MEDIUM`<br>`1–39`: `LOW` |
+| **`LOW_STOCK`** | Active medicines with `reorder_level > 0` whose usable (non-expired) `available_stock < reorder_level`. Zero usable stock scores `92` (`CRITICAL`); higher deficit ratios increase score and impact is valued using average batch purchase price. | Same scale |
+| **`STOCKOUT`** | Net 30-day `SALE` velocity (`(SALE - SALE_CANCELLATION) / 30`) vs usable `available_stock`. Requires at least `2` `SALE` transactions and `net_sold_units > 0` in the lookback window; otherwise records an explicit entry in `insufficient_data_items` instead of guessing. | Same scale |
+| **`DEAD_STOCK`** | Active medicines with `available_stock > 0` and no `SALE` transactions for `>= 30`, `>= 60`, or `>= 90` days (honoring `dead_stock_days`, default `30`), checked against earliest purchase/batch acquisition date so newly stocked medicines are not falsely flagged. | Same scale |
+| **`ABNORMAL_MOVEMENT`** | Flags multiple (`>= 3`) manual `ADJUSTMENT` entries (excluding `SALE_CANCELLATION`), large single adjustments (`>= 20` units or `>= 25%` of pre-transaction stock), large `SALE`/`EXPIRY` reductions, or oscillating `+`/`-` adjustments on the same batch — always framed neutrally for audit verification. | Same scale |
+
+### Risk Endpoints & Sample Calls (Windows PowerShell)
+
+```powershell
+# 1. List active risks (optional filters: category, severity, medicine_id, start_date, end_date, expiry_days, dead_stock_days)
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/risks?severity=CRITICAL"
+
+# 2. Fetch dashboard summary KPIs and insufficient-data notices
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/risks/summary"
+
+# 3. Inspect a single deterministic risk item by ID
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/risks/EXPIRY-BATCH-1"
+```
+
+Sample dataset scenarios for testing all 5 categories are documented in `backend/samples/risk_sample_data.json`.
+
+---
+
 ## 🗄️ Database Schema Evolution & Alembic Migrations
 
 MedStock AI uses **Alembic** to manage database schema evolution safely across development and production environments.
@@ -698,6 +734,9 @@ $env:PYTHONPATH="backend"
 # Run only Sales / POS CSV import & FEFO reversal tests:
 .\backend\venv\Scripts\python.exe -m pytest backend/tests/test_sales_imports.py -v
 
+# Run only Phase 4 Risk Detection Engine tests:
+.\backend\venv\Scripts\python.exe -m pytest backend/tests/test_risks.py -v
+
 # Run only Alembic migration tests:
 .\backend\venv\Scripts\python.exe -m pytest backend/tests/test_migrations.py -v
 
@@ -712,6 +751,7 @@ pytest tests -v
 - **Live Database Health Probe:** The `GET /api/health/db` endpoint specifically probes the live configured **MySQL database** (`127.0.0.1:3306`). If the local MySQL server is unavailable or credentials are unconfigured, it returns HTTP 200 with `status: "degraded"` and diagnostic details without throwing unhandled exceptions.
 
 The test suite covers:
+- **Pharmacy Risk Detection Engine (`test_risks.py`):** Empty inventory baseline, expired/30d/60d/90d expiry buckets with cost valuation and duplicate-alert prevention, low stock calculation excluding expired units, stockout velocity vs insufficient sales history notices, dead stock 30/60/90-day inactivity detection honoring stock age, abnormal adjustment/oscillation detection without theft labels and without mutating stock, and filter/date-range validation.
 - **Sales / POS CSV Import (`test_sales_imports.py`):** Two-stage preview & confirm flow, multi-medicine invoices, FEFO batch allocation spanning multiple batches, expired batch exclusion, insufficient stock rejection, duplicate invoice & duplicate confirm prevention, cancelled bills excluded from CSV import, compensating `SALE_CANCELLATION` reversals with duplicate reversal prevention, customer `RETURN` transactions referencing original sales, atomic rollback, and CSV template/sample downloads.
 - **Purchase Invoice CSV Import (`test_purchase_imports.py`):** Two-stage preview & confirm flow, multi-medicine/multi-batch imports, existing batch stock increases via ledger across multiple invoices, unmatched medicine detection (without auto-creation), invalid expiry/quantities/prices/headers/UTF-8/upload-size/duplicate-row errors, duplicate invoice & duplicate confirm idempotency rejections, free scheme quantity handling with `Decimal` totals, optional `expected_line_amount`/`expected_total_amount` mismatch rollback, atomic rollback when one line fails, and CSV template/sample downloads.
 - **Inventory Transaction Ledger (`test_transactions.py`):** Opening stock integration on batch creation, `PURCHASE` / `SALE` / `RETURN` / `EXPIRY` / signed `ADJUSTMENT` flows, insufficient stock rejection, invalid quantities, nonexistent batches, mismatched `medicine_id`/`batch_id`, duplicate `idempotency_key` protection (body and `Idempotency-Key` header), atomic rollback on ledger or batch creation failure, append-only enforcement (HTTP 405 & ORM mutation/deletion blocks), filtering & pagination, and medicine/batch stock views.

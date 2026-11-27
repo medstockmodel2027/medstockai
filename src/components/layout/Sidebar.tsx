@@ -33,6 +33,7 @@ export const Sidebar: React.FC = () => {
     setSidebarCollapsed,
     lowStockCount,
     nearExpiryBatchesCount,
+    riskSummary,
     recommendations,
     apiHealth,
     dbHealth,
@@ -45,7 +46,7 @@ export const Sidebar: React.FC = () => {
     (r) => r.status === 'PENDING' && (r.urgency === 'CRITICAL' || r.urgency === 'HIGH')
   ).length
 
-  const totalRisksCount = lowStockCount + nearExpiryBatchesCount
+  const totalRisksCount = riskSummary?.total_active_risks ?? lowStockCount + nearExpiryBatchesCount
 
   const navItems: NavItem[] = [
     {

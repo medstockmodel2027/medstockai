@@ -25,6 +25,8 @@ import type {
   MedicineStockResponse,
   PurchaseImportConfirmRequest,
   PurchaseImportPreviewResponse,
+  RiskItemResponse,
+  RiskSummaryResponse,
   SalesCancelResponse,
   SalesImportConfirmRequest,
   SalesImportConfirmResponse,
@@ -69,6 +71,8 @@ interface AppContextType {
   transactions: BackendTransaction[]
   purchaseInvoices: BackendPurchaseInvoice[]
   salesInvoices: BackendSalesInvoice[]
+  risks: RiskItemResponse[]
+  riskSummary: RiskSummaryResponse | null
   apiHealth: ApiHealthResponse | null
   dbHealth: DatabaseHealthResponse | null
   isLoadingData: boolean
@@ -138,6 +142,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [transactions, setTransactions] = useState<BackendTransaction[]>([])
   const [purchaseInvoices, setPurchaseInvoices] = useState<BackendPurchaseInvoice[]>([])
   const [salesInvoices, setSalesInvoices] = useState<BackendSalesInvoice[]>([])
+  const [risks, setRisks] = useState<RiskItemResponse[]>([])
+  const [riskSummary, setRiskSummary] = useState<RiskSummaryResponse | null>(null)
   const [apiHealth, setApiHealth] = useState<ApiHealthResponse | null>(null)
   const [dbHealth, setDbHealth] = useState<DatabaseHealthResponse | null>(null)
   const [isLoadingData, setIsLoadingData] = useState<boolean>(true)
@@ -196,16 +202,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setTransactions([])
         setPurchaseInvoices([])
         setSalesInvoices([])
+        setRisks([])
+        setRiskSummary(null)
         return
       }
 
-      const [medList, batchList, txList, purchaseList, salesList] = await Promise.all([
-        fetchAllPages((skip, limit) => medstockApi.listMedicines({ skip, limit })),
-        fetchAllPages((skip, limit) => medstockApi.listBatches({ skip, limit })),
-        fetchAllPages((skip, limit) => medstockApi.listTransactions({ skip, limit })),
-        fetchAllPages((skip, limit) => medstockApi.listPurchases({ skip, limit })),
-        fetchAllPages((skip, limit) => medstockApi.listSales({ skip, limit })),
-      ])
+      const [medList, batchList, txList, purchaseList, salesList, riskListRes, riskSummaryRes] =
+        await Promise.all([
+          fetchAllPages((skip, limit) => medstockApi.listMedicines({ skip, limit })),
+          fetchAllPages((skip, limit) => medstockApi.listBatches({ skip, limit })),
+          fetchAllPages((skip, limit) => medstockApi.listTransactions({ skip, limit })),
+          fetchAllPages((skip, limit) => medstockApi.listPurchases({ skip, limit })),
+          fetchAllPages((skip, limit) => medstockApi.listSales({ skip, limit })),
+          medstockApi.listRisks({
+            expiry_days: pharmacyProfile.nearExpiryThresholdDays,
+            limit: 200,
+          }),
+          medstockApi.getRiskSummary({
+            expiry_days: pharmacyProfile.nearExpiryThresholdDays,
+          }),
+        ])
 
       const stockResponses = await Promise.all(
         medList.map((med) => medstockApi.getMedicineStock(med.id))
@@ -221,6 +237,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTransactions(txList)
       setPurchaseInvoices(purchaseList)
       setSalesInvoices(salesList)
+      setRisks(riskListRes.items)
+      setRiskSummary(riskSummaryRes)
       setLastSyncedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
 
       if (!silent) {
@@ -241,6 +259,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTransactions([])
       setPurchaseInvoices([])
       setSalesInvoices([])
+      setRisks([])
+      setRiskSummary(null)
       if (!silent) {
         addToast('Backend Sync Failed', msg, 'error')
       }
@@ -248,7 +268,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsLoadingData(false)
       setIsRefreshing(false)
     }
-  }, [addToast])
+  }, [addToast, pharmacyProfile.nearExpiryThresholdDays])
 
   useEffect(() => {
     void refreshAllData(true)
@@ -486,6 +506,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         transactions,
         purchaseInvoices,
         salesInvoices,
+        risks,
+        riskSummary,
         apiHealth,
         dbHealth,
         isLoadingData,

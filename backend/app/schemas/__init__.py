@@ -51,6 +51,14 @@ from app.schemas.sales import (
     SalesReturnResponse,
     SalesUnmatchedMedicineItem,
 )
+from app.schemas.risk import (
+    InsufficientDataNotice,
+    RiskCategory,
+    RiskItemResponse,
+    RiskListResponse,
+    RiskSeverity,
+    RiskSummaryResponse,
+)
 
 __all__ = [
     "ApiHealthResponse",
@@ -96,5 +104,11 @@ __all__ = [
     "SalesReturnRequest",
     "SalesReturnResponse",
     "SalesUnmatchedMedicineItem",
+    "RiskCategory",
+    "RiskSeverity",
+    "RiskItemResponse",
+    "RiskListResponse",
+    "RiskSummaryResponse",
+    "InsufficientDataNotice",
 ]
 
