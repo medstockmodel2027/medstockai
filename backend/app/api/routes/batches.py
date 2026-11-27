@@ -14,6 +14,12 @@ from app.schemas.batch import (
     BatchResponse,
     BatchUpdate,
 )
+from app.schemas.transaction import BatchStockResponse
+from app.services.ledger import (
+    LedgerNotFoundError,
+    get_batch_stock,
+    record_opening_batch_transaction,
+)
 
 router = APIRouter(prefix="/batches", tags=["Batch & Expiry Management"])
 
@@ -64,6 +70,8 @@ def create_batch(
 
     try:
         db.add(batch)
+        db.flush()
+        record_opening_batch_transaction(db, batch)
         db.commit()
         db.refresh(batch)
     except IntegrityError as exc:
@@ -164,6 +172,22 @@ def get_batch(
             detail=f"Batch with id {batch_id} not found.",
         )
     return BatchResponse.from_orm_batch(batch)
+
+
+@router.get(
+    "/{batch_id}/stock",
+    response_model=BatchStockResponse,
+    summary="View current stock for a batch",
+    description="Returns current stock, expiry status, and latest ledger timestamp for a specific batch.",
+)
+def read_batch_stock(
+    batch_id: int,
+    db: Session = Depends(get_db),
+) -> BatchStockResponse:
+    try:
+        return get_batch_stock(db, batch_id)
+    except LedgerNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @router.patch(

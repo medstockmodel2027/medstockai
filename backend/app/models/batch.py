@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, List, Optional
 from sqlalchemy import (
     CheckConstraint,
     Date,
@@ -17,6 +17,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 if TYPE_CHECKING:
+    from app.models.inventory_transaction import InventoryTransaction
     from app.models.medicine import Medicine
 
 
@@ -90,8 +91,13 @@ class Batch(Base):
         nullable=False,
     )
 
-    # Relationship to Medicine
+    # Relationship to Medicine and Inventory Transactions
     medicine: Mapped["Medicine"] = relationship("Medicine", back_populates="batches")
+    transactions: Mapped[List["InventoryTransaction"]] = relationship(
+        "InventoryTransaction",
+        back_populates="batch",
+        order_by="InventoryTransaction.id.asc()",
+    )
 
     @staticmethod
     def compute_canonical_key(medicine_id: int, batch_number: str) -> str:

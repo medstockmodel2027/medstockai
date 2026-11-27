@@ -11,6 +11,8 @@ from app.schemas.medicine import (
     MedicineResponse,
     MedicineUpdate,
 )
+from app.schemas.transaction import MedicineStockResponse
+from app.services.ledger import LedgerNotFoundError, get_medicine_stock
 
 router = APIRouter(prefix="/medicines", tags=["Medicine Master"])
 
@@ -162,6 +164,23 @@ def get_medicine(
             detail=f"Medicine with ID {medicine_id} not found in catalog.",
         )
     return medicine
+
+
+@router.get(
+    "/{medicine_id}/stock",
+    response_model=MedicineStockResponse,
+    status_code=status.HTTP_200_OK,
+    summary="View current stock for a medicine",
+    description="Returns total, available (non-expired), and expired stock aggregated across all batches for a medicine.",
+)
+def read_medicine_stock(
+    medicine_id: int,
+    db: Session = Depends(get_db),
+) -> MedicineStockResponse:
+    try:
+        return get_medicine_stock(db, medicine_id)
+    except LedgerNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @router.patch(

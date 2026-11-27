@@ -20,6 +20,12 @@ Minimal, reliable Python + FastAPI + SQLAlchemy backend foundation for MedStock 
 
 ```text
 backend/
+├── alembic/
+│   └── versions/
+│       ├── 0001_create_medicines_table.py
+│       ├── 0002_add_canonical_key_to_medicines.py
+│       ├── 0003_create_batches_table.py
+│       └── 0004_create_inventory_transactions_table.py
 ├── app/
 │   ├── __init__.py               # Package metadata and version (v0.1.0)
 │   ├── main.py                   # FastAPI app factory, CORS, exception handlers, lifespan
@@ -28,25 +34,38 @@ backend/
 │   │   ├── router.py             # Root API router aggregator (/api)
 │   │   └── routes/
 │   │       ├── __init__.py
+│   │       ├── batches.py        # Batch & expiry endpoints + batch stock summary
 │   │       ├── health.py         # GET /api/health and GET /api/health/db
-│   │       └── medicines.py      # CRUD endpoints for Medicine Master catalog
+│   │       ├── medicines.py      # Medicine Master CRUD + medicine stock summary
+│   │       └── transactions.py   # Append-only Inventory Transaction Ledger endpoints
 │   ├── core/
 │   │   ├── __init__.py
 │   │   ├── config.py             # Pydantic Settings (MYSQL_* settings, CORS origins)
 │   │   └── database.py           # Engine, SessionLocal, get_db, init_db schema initialization
 │   ├── models/
 │   │   ├── __init__.py
-│   │   └── medicine.py           # SQLAlchemy declarative Medicine model
-│   └── schemas/
+│   │   ├── batch.py              # SQLAlchemy Batch model
+│   │   ├── inventory_transaction.py  # SQLAlchemy append-only InventoryTransaction model
+│   │   └── medicine.py           # SQLAlchemy Medicine model
+│   ├── schemas/
+│   │   ├── __init__.py
+│   │   ├── batch.py              # Batch request/response schemas
+│   │   ├── health.py             # Health response schemas
+│   │   ├── medicine.py           # Medicine Master request/response schemas
+│   │   └── transaction.py        # Ledger transaction & stock summary schemas
+│   └── services/
 │       ├── __init__.py
-│       ├── health.py             # Health response schemas (ApiHealthResponse, DatabaseHealthResponse)
-│       └── medicine.py           # Pydantic schemas (MedicineCreate, MedicineUpdate, MedicineResponse, etc.)
+│       └── ledger.py             # Atomic stock locking, validation, and ledger posting
 ├── tests/
 │   ├── __init__.py
+│   ├── test_batches.py           # Batch registration, FEFO, expiry, & immutability tests
 │   ├── test_health.py            # Unit & integration tests for health, CORS, & credential masking
-│   └── test_medicines.py         # Full CRUD, validation, duplicates, and persistence tests (isolated in-memory DB)
+│   ├── test_medicines.py         # Medicine Master CRUD, validation, & duplicate tests
+│   ├── test_migrations.py        # Alembic upgrade, backfill, & legacy batch preservation tests
+│   └── test_transactions.py      # Phase 4 ledger, locking/rollback, idempotency, & stock tests
 ├── .env.example                  # Environment configuration template with placeholders
 ├── .env                          # Local environment file (gitignored)
+├── alembic.ini                   # Alembic configuration
 ├── requirements.txt              # Pinned Python dependencies (PyMySQL, FastAPI, SQLAlchemy, etc.)
 └── README.md                     # Backend documentation and MySQL setup guide
 ```
@@ -270,8 +289,89 @@ The Batch Management API enables tracking of individual drug shipments, manufact
 
 ### Financial Precision & Immutability Rules:
 - **Numeric Precision:** `purchase_price` and `mrp` use SQLAlchemy `Numeric(10, 2)` to eliminate IEEE 754 floating-point inaccuracies.
-- **Stock Immutability:** `current_stock` and `quantity_received` cannot be modified via metadata PATCH. Stock adjustments will be managed strictly through the ledger transaction system.
+- **Stock Immutability:** `current_stock` and `quantity_received` cannot be modified via metadata PATCH. Stock movements are managed strictly through the inventory transaction ledger (`POST /api/transactions`) and initial batch registration (`POST /api/batches`).
 - **Duplicate Protection:** Duplicate batch numbers for the same medicine are rejected via application check and database-level `canonical_batch_key` unique index (`f"{medicine_id}||{clean_batch_number}"`).
+
+---
+
+## 📒 Phase 4: Inventory Transaction Ledger (`/api/transactions`)
+
+The Inventory Transaction Ledger provides an **append-only**, auditable record of every stock movement across pharmacy batches. Every stock change updates `batches.current_stock` and appends an `inventory_transactions` row inside a **single atomic database transaction** using row-level locking (`SELECT ... FOR UPDATE` on MySQL InnoDB).
+
+### Transaction Types & Stock Direction Rules
+
+| Transaction Type | Direction | Quantity Rule | Typical Use Case |
+|---|---|---|---|
+| `PURCHASE` | Increases stock (`+quantity`) | Strictly positive (`> 0`) | Distributor shipment / opening batch stock |
+| `RETURN` | Increases stock (`+quantity`) | Strictly positive (`> 0`) | Customer return restocked into batch |
+| `SALE` | Decreases stock (`-quantity`) | Strictly positive (`> 0`) | Retail POS dispensing |
+| `EXPIRY` | Decreases stock (`-quantity`) | Strictly positive (`> 0`) | Expired or damaged stock write-off |
+| `ADJUSTMENT` | Signed (`+quantity` or `-quantity`) | Non-zero (`!= 0`) | Physical shelf audit reconciliation |
+
+### Ledger Endpoints & Stock Views
+
+| Method | Endpoint | Description | Status Codes |
+|---|---|---|---|
+| `POST` | `/api/transactions` | Record a stock movement atomically (supports `idempotency_key` body field or `Idempotency-Key` header) | `201 Created` / `404` / `409` / `422` |
+| `GET` | `/api/transactions` | List ledger entries (newest first) with pagination and filters | `200 OK` / `422` |
+| `GET` | `/api/transactions/{transaction_id}` | Retrieve a single immutable ledger entry by ID | `200 OK` / `404` |
+| `GET` | `/api/batches/{batch_id}/stock` | View current stock, expiry status, and latest transaction timestamp for a batch | `200 OK` / `404` |
+| `GET` | `/api/medicines/{medicine_id}/stock` | View aggregated `total_stock`, `available_stock`, `expired_stock`, `is_low_stock`, and FEFO batch breakdown | `200 OK` / `404` |
+
+### Query Parameters for `GET /api/transactions`
+- `skip` *(integer, default `0`)*: Pagination offset.
+- `limit` *(integer, default `20`, max `100`)*: Page size limit.
+- `medicine_id` *(integer, optional)*: Filter by medicine ID.
+- `batch_id` *(integer, optional)*: Filter by batch ID.
+- `transaction_type` *(enum, optional)*: Filter by `PURCHASE`, `SALE`, `ADJUSTMENT`, `RETURN`, or `EXPIRY`.
+- `start_date` *(date `YYYY-MM-DD`, optional)*: Inclusive start date filter on `created_at`.
+- `end_date` *(date `YYYY-MM-DD`, optional)*: Inclusive end date filter on `created_at`.
+
+### Append-Only, Idempotency & Batch Integration Protections
+- **Opening Stock Recorded Once:** `POST /api/batches` with `quantity_received > 0` atomically inserts one `PURCHASE` ledger entry (`reference_type="BATCH_OPENING"`, `stock_before=0`, `stock_after=quantity_received`, `idempotency_key="batch-opening-{batch_id}"`). Zero-quantity batches emit no opening ledger row.
+- **No Editing or Deletion:** `PUT`, `PATCH`, and `DELETE` endpoints are omitted on `/api/transactions` (`405 Method Not Allowed`), and SQLAlchemy `before_update` / `before_delete` hooks block ORM-level mutations.
+- **Duplicate Request Protection:** Submitting a duplicate `idempotency_key` (in the JSON body or `Idempotency-Key` header) returns `409 Conflict` without modifying stock.
+- **Insufficient Stock & Validation Guards:** Negative resulting stock (`409 Conflict`), nonexistent batches (`404 Not Found`), mismatched `medicine_id`/`batch_id` (`422`), and invalid quantities (`422`) are rejected with full transaction rollback.
+
+### Windows PowerShell API Examples
+
+```powershell
+# 1. Record a SALE transaction with an idempotency key
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/transactions" `
+  -ContentType "application/json" `
+  -Body '{
+    "medicine_id": 1,
+    "batch_id": 1,
+    "transaction_type": "SALE",
+    "quantity": 5,
+    "reference_type": "POS_INVOICE",
+    "reference_id": "INV-2026-0042",
+    "notes": "Counter #1 retail sale",
+    "idempotency_key": "pos-inv-2026-0042-line-1"
+  }'
+
+# 2. Record a signed negative ADJUSTMENT (audit shrinkage)
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/transactions" `
+  -ContentType "application/json" `
+  -Body '{
+    "batch_id": 1,
+    "transaction_type": "ADJUSTMENT",
+    "quantity": -2,
+    "reference_type": "AUDIT",
+    "reference_id": "AUD-2026-11",
+    "notes": "Physical count reconciliation"
+  }'
+
+# 3. Filter transactions by medicine, type, and date range
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/transactions?medicine_id=1&transaction_type=SALE&start_date=2026-11-01&end_date=2026-11-30&skip=0&limit=20"
+
+# 4. Retrieve a single transaction by ID
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/transactions/1"
+
+# 5. View current stock for a medicine and for a batch
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/medicines/1/stock"
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/batches/1/stock"
+```
 
 ---
 
@@ -285,14 +385,21 @@ MedStock AI uses **Alembic** to manage database schema evolution safely across d
    - **Duplicate Safety Check:** Prior to schema alteration, inspects table for colliding rows. If pre-existing duplicate medicines are detected, the migration **aborts safely with a detailed `RuntimeError`** without deleting, modifying, or losing any records.
    - **Backfill:** Automatically computes and populates `f"{lower(name)}||{lower(brand)}"` for existing rows, then alters the column to `NOT NULL` with a `UNIQUE` index.
 3. `0003_create_batches`: Creates the `batches` table with foreign-key constraint to `medicines.id`, check constraints, and unique compound index `canonical_batch_key`.
+4. `0004_inventory_transactions`: Creates the append-only `inventory_transactions` table with foreign keys to `medicines.id` and `batches.id`, check constraints (`chk_inv_tx_type`, `chk_inv_tx_quantity_nonzero`, `chk_inv_tx_non_adj_positive`, `chk_inv_tx_stock_before_non_negative`, `chk_inv_tx_stock_after_non_negative`), unique `idempotency_key` index, and composite `(medicine_id, created_at)` / `(batch_id, created_at)` indexes.
+   - **Existing Batch Preservation (No Stock Duplication):** Existing `batches` rows and their `current_stock` values are preserved untouched. For any pre-existing batch with `current_stock > 0` and no existing ledger entry, the migration seeds a single baseline `PURCHASE` row (`reference_type="LEGACY_BATCH_BASELINE"`, `stock_before=0`, `stock_after=current_stock`, `idempotency_key="batch-opening-{batch_id}"`) without modifying or re-adding `batches.current_stock`. Batches with `current_stock == 0` remain untouched with no baseline entry.
 
-### Running Migrations:
+### Running Migrations (Windows PowerShell):
 ```powershell
-# From backend/ directory with activated virtual environment:
+# Option A: From backend/ directory with activated virtual environment
+cd backend
+.\venv\Scripts\Activate.ps1
+alembic current
 alembic upgrade head
 
-# From project root:
-powershell -Command "`$env:PYTHONPATH='backend'; .\backend\venv\Scripts\python.exe -m alembic upgrade head"
+# Option B: Directly from project root without activating venv
+$env:PYTHONPATH="backend"
+.\backend\venv\Scripts\python.exe -m alembic -c backend/alembic.ini current
+.\backend\venv\Scripts\python.exe -m alembic -c backend/alembic.ini upgrade head
 ```
 
 Automatic startup initialization via `init_db()` executes Alembic migrations programmatically to ensure both fresh setups and existing development instances are safely up-to-date.
@@ -319,41 +426,32 @@ Automatic startup initialization via `init_db()` executes Alembic migrations pro
 
 ## 🧪 Running Automated Tests
 
-Run the full pytest suite (health, medicines, batches, and migrations):
+Run the full pytest suite (health, medicines, batches, ledger transactions, and migrations) in Windows PowerShell:
 ```powershell
 # From project root:
-powershell -Command "`$env:PYTHONPATH='backend'; .\backend\venv\Scripts\python.exe -m pytest backend/tests -v"
+$env:PYTHONPATH="backend"
+.\backend\venv\Scripts\python.exe -m pytest backend/tests -v
+
+# Run only Phase 4 transaction ledger tests:
+.\backend\venv\Scripts\python.exe -m pytest backend/tests/test_transactions.py -v
+
+# Run only Alembic migration tests:
+.\backend\venv\Scripts\python.exe -m pytest backend/tests/test_migrations.py -v
 
 # Or from backend/ directory with activated venv:
+cd backend
+.\venv\Scripts\Activate.ps1
 pytest tests -v
 ```
 
 ### Test Isolation Architecture
-- **Isolated SQLite In-Memory Database:** All unit and integration tests (`backend/tests/`) run using an isolated in-memory SQLite database (`sqlite:///:memory:`) configured with SQLAlchemy's `StaticPool`. This guarantees tests run deterministically and safely without mutating or requiring access to live database instances.
+- **Isolated SQLite In-Memory Database:** All unit and integration tests (`backend/tests/`) run using an isolated in-memory SQLite database (`sqlite:///:memory:`) with SQLAlchemy's `StaticPool`. This guarantees tests run deterministically and safely without mutating or requiring access to live database instances.
 - **Live Database Health Probe:** The `GET /api/health/db` endpoint specifically probes the live configured **MySQL database** (`127.0.0.1:3306`). If the local MySQL server is unavailable or credentials are unconfigured, it returns HTTP 200 with `status: "degraded"` and diagnostic details without throwing unhandled exceptions.
 
-All **39 automated tests** pass cleanly:
-- **Batch API (15 tests):**
-  1. `test_create_batch_success`: Full creation, unit economics, and stock initialization.
-  2. `test_create_batch_missing_medicine_reference`: 404 when referencing missing medicine.
-  3. `test_create_batch_duplicate_case_insensitive`: 409 duplicate rejection for same medicine; permits on different medicine.
-  4. `test_create_batch_validation_negative_quantity_and_pricing`: 422 on negative quantities or prices.
-  5. `test_create_batch_invalid_date_ordering`: 422 when expiry precedes manufacturing date.
-  6. `test_get_batch_by_id`: 200 retrieval and 404 on nonexistent batch.
-  7. `test_expiry_status_calculations_and_date_boundaries`: Boundary tests for -1, 0, 1, 90, 91 days.
-  8. `test_list_batches_fefo_sorting_and_pagination`: FEFO earliest-expiry sorting and offset/limit pagination.
-  9. `test_list_batches_filtering_by_medicine_search_and_expiry`: Filters by medicine, search term, expired boolean, and 30-day horizon.
-  10. `test_patch_batch_metadata_preserves_stock_and_partials`: Updates metadata while keeping stock intact.
-  11. `test_patch_batch_forbids_arbitrary_stock_tampering`: 422 rejection when attempting to patch quantity or stock.
-  12. `test_patch_batch_rejects_explicit_null_on_non_nullable_fields`: 422 on null expiry or pricing; allows null on optional fields.
-  13. `test_patch_batch_invalid_date_ordering`: 422 when updating expiry to precede manufacturing date.
-  14. `test_patch_nonexistent_batch_returns_404`: 404 when patching missing ID.
-  15. `test_database_level_canonical_batch_key_uniqueness`: Direct SQLAlchemy duplicate insertion triggers `IntegrityError`.
-- **Alembic Migrations (3 tests):**
-  16. `test_alembic_clean_upgrade_to_head`: Fresh database upgrades through 0001, 0002, and 0003.
-  17. `test_alembic_upgrade_existing_database_with_backfill`: Existing DB with pre-existing rows backfills `canonical_key` safely without data loss.
-  18. `test_alembic_migration_aborts_on_preexisting_duplicates`: Safe abort on duplicate existing records with zero data deletion.
-- **Medicine Master & System Health (21 tests):**
-  19-39. Complete coverage of root, health, database probes, credential masking, CORS allowlisting, and medicine CRUD endpoints.
+The test suite covers:
+- **Inventory Transaction Ledger (`test_transactions.py`):** Opening stock integration on batch creation, `PURCHASE` / `SALE` / `RETURN` / `EXPIRY` / signed `ADJUSTMENT` flows, insufficient stock rejection, invalid quantities, nonexistent batches, mismatched `medicine_id`/`batch_id`, duplicate `idempotency_key` protection (body and `Idempotency-Key` header), atomic rollback on ledger or batch creation failure, append-only enforcement (HTTP 405 & ORM mutation/deletion blocks), filtering & pagination, and medicine/batch stock views.
+- **Alembic Migrations (`test_migrations.py`):** Clean upgrade to head (`0004_inventory_transactions`), legacy `canonical_key` backfill, aborting safely on pre-existing medicine duplicates, and preserving legacy `batches.current_stock` without stock duplication when upgrading from `0003_create_batches`.
+- **Batch API (`test_batches.py`):** Batch creation, missing medicine 404, duplicate batch 409, validation, expiry status boundaries, FEFO sorting, metadata PATCH, stock tampering 422 protection, and SQL-level `canonical_batch_key` uniqueness.
+- **Medicine Master & System Health (`test_medicines.py`, `test_health.py`):** Root, health, MySQL probe, credential masking, CORS allowlisting, and full Medicine Master CRUD endpoints.
 
 

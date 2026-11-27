@@ -15,6 +15,7 @@ from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.batch import Batch
+    from app.models.inventory_transaction import InventoryTransaction
 
 
 class Medicine(Base):
@@ -62,6 +63,10 @@ class Medicine(Base):
 
     # Relationships
     batches: Mapped[List["Batch"]] = relationship("Batch", back_populates="medicine")
+    transactions: Mapped[List["InventoryTransaction"]] = relationship(
+        "InventoryTransaction",
+        back_populates="medicine",
+    )
 
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(

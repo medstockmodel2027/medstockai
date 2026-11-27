@@ -33,6 +33,7 @@ def test_alembic_clean_upgrade_to_head(alembic_config_for_test):
         tables = inspector.get_table_names()
         assert "medicines" in tables
         assert "batches" in tables
+        assert "inventory_transactions" in tables
         assert "alembic_version" in tables
 
         # Verify medicines columns
@@ -45,6 +46,24 @@ def test_alembic_clean_upgrade_to_head(alembic_config_for_test):
         assert "purchase_price" in batch_cols
         assert "mrp" in batch_cols
         assert "current_stock" in batch_cols
+
+        # Verify inventory_transactions columns
+        tx_cols = [c["name"] for c in inspector.get_columns("inventory_transactions")]
+        for expected_col in [
+            "id",
+            "medicine_id",
+            "batch_id",
+            "transaction_type",
+            "quantity",
+            "stock_before",
+            "stock_after",
+            "reference_type",
+            "reference_id",
+            "notes",
+            "idempotency_key",
+            "created_at",
+        ]:
+            assert expected_col in tx_cols
 
 
 def test_alembic_upgrade_existing_database_with_backfill(alembic_config_for_test):
@@ -124,3 +143,63 @@ def test_alembic_migration_aborts_on_preexisting_duplicates(alembic_config_for_t
     with engine.connect() as conn:
         rows = conn.execute(text("SELECT id FROM medicines")).fetchall()
         assert len(rows) == 2
+
+
+def test_alembic_upgrade_preserves_existing_batches_without_duplicating_stock(alembic_config_for_test):
+    """
+    Simulate an existing database at revision 0003_create_batches containing batches:
+    - Upgrade to 0003_create_batches
+    - Seed pre-existing batches (one with current_stock > 0, one with current_stock = 0)
+    - Upgrade to head (0004_inventory_transactions)
+    - Verify existing batch rows and current_stock values are preserved without duplication,
+      and a single baseline ledger entry is created only for positive-stock batches.
+    """
+    cfg, db_url = alembic_config_for_test
+
+    command.upgrade(cfg, "0003_create_batches")
+
+    engine = create_engine(db_url)
+    with engine.connect() as conn:
+        conn.execute(text(
+            "INSERT INTO medicines (medicine_name, brand_name, unit, reorder_level, is_active, canonical_key) "
+            "VALUES ('Paracetamol 650mg', 'Dolo 650', 'strip', 20, 1, 'paracetamol 650mg||dolo 650')"
+        ))
+        conn.execute(text(
+            "INSERT INTO batches (medicine_id, batch_number, canonical_batch_key, expiry_date, received_date, "
+            "quantity_received, current_stock, purchase_price, mrp) "
+            "VALUES (1, 'LEGACY-01', '1||legacy-01', '2027-06-30', '2026-10-01', 100, 75, 18.50, 30.00)"
+        ))
+        conn.execute(text(
+            "INSERT INTO batches (medicine_id, batch_number, canonical_batch_key, expiry_date, received_date, "
+            "quantity_received, current_stock, purchase_price, mrp) "
+            "VALUES (1, 'LEGACY-EMPTY', '1||legacy-empty', '2027-06-30', '2026-10-01', 20, 0, 18.50, 30.00)"
+        ))
+        conn.commit()
+
+    command.upgrade(cfg, "head")
+
+    with engine.connect() as conn:
+        batch_rows = conn.execute(
+            text("SELECT id, batch_number, quantity_received, current_stock FROM batches ORDER BY id")
+        ).fetchall()
+        assert len(batch_rows) == 2
+        assert batch_rows[0][1] == "LEGACY-01"
+        assert batch_rows[0][2] == 100
+        assert batch_rows[0][3] == 75  # Stock preserved, never duplicated
+        assert batch_rows[1][1] == "LEGACY-EMPTY"
+        assert batch_rows[1][3] == 0
+
+        tx_rows = conn.execute(
+            text(
+                "SELECT batch_id, transaction_type, quantity, stock_before, stock_after, "
+                "reference_type, idempotency_key FROM inventory_transactions ORDER BY id"
+            )
+        ).fetchall()
+        assert len(tx_rows) == 1
+        assert tx_rows[0][0] == 1
+        assert tx_rows[0][1] == "PURCHASE"
+        assert tx_rows[0][2] == 75
+        assert tx_rows[0][3] == 0
+        assert tx_rows[0][4] == 75
+        assert tx_rows[0][5] == "LEGACY_BATCH_BASELINE"
+        assert tx_rows[0][6] == "batch-opening-1"
