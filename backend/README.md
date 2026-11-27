@@ -91,6 +91,8 @@ backend/
 │   ├── test_health.py            # Unit & integration tests for health, CORS, & credential masking
 │   ├── test_medicines.py         # Medicine Master CRUD, validation, & duplicate tests
 │   ├── test_migrations.py        # Alembic upgrade, backfill, & legacy batch preservation tests
+│   ├── test_onboarding_reconciliation.py # Phase 7 CSV/XLSX onboarding, reconciliation, & audit adjust tests
+│   ├── test_pilot_e2e.py         # Phase 7 10-step anonymized pilot validation workflow test
 │   ├── test_purchase_imports.py  # Purchase CSV preview, confirm, free qty, idempotency, & rollback tests
 │   ├── test_purchase_recommendations.py # Phase 6 ROP, safety stock, incoming PO, pack rounding, & overstock tests
 │   ├── test_risks.py             # Phase 4 Risk Engine tests across all 5 categories & filtering
@@ -729,6 +731,15 @@ Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/purchase-recommend
 ```
 
 Sample scenarios are in `backend/samples/purchase_recommendation_sample_data.json` and migration `0007_medicine_planning_fields` adds optional `max_stock_level`, `pack_size`, `supplier_lead_time_days`, and `preferred_supplier` columns on `medicines`.
+
+---
+
+## 🩺 Phase 7: Controlled Pilot Onboarding, Reconciliation & Readiness
+
+- **Pilot Onboarding (`/api/onboarding/template`, `/api/onboarding/preview`, `/api/onboarding/confirm`):** Supports UTF-8 CSV and `.xlsx` workbooks (`backend/app/services/onboarding.py`) to import Medicine Master, batch numbers, expiry dates, suppliers, and `OPENING_STOCK` ledger rows with explicit summary counts (`total_records`, `successfully_imported_records`, `rejected_records`, `duplicate_records`, `missing_information_records`).
+- **Inventory Reconciliation (`/api/reconciliation`, `/api/reconciliation/physical-compare`, `/api/reconciliation/adjust`):** Compares opening, purchases, returns, sales, expiry write-offs, and adjustments against `Batch.current_stock` without hiding discrepancies; records verified fixes strictly as auditable `ADJUSTMENT` ledger transactions with mandatory reasons.
+- **MySQL Pilot Backup Script:** `backend/scripts/backup_mysql.ps1` runs `mysqldump` using `backend/.env` credentials and writes a SHA-256 checksum alongside each `.sql` snapshot.
+- **Readiness Report:** See `docs/PILOT_READINESS_REPORT.md` for full module audit, security blockers, and pilot launch checklist.
 
 ---
 

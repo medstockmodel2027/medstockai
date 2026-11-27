@@ -1,0 +1,7 @@
+medicine_name,brand_name,generic_name,category,unit,reorder_level,max_stock_level,pack_size,supplier_lead_time_days,preferred_supplier,batch_number,expiry_date,opening_stock,purchase_price,mrp,supplier_name,storage_location
+Paracetamol 650mg,Dolo 650,Paracetamol,Analgesics,strip,30,300,10,3,Apollo Distributors,PILOT-DOLO-01,2027-06-30,120,24.00,34.00,Apollo Distributors,Rack A-01
+Azithromycin 500mg,Azithral 500,Azithromycin,Antibiotics,strip,20,150,5,4,Keimed Pharma,PILOT-AZI-01,2027-04-15,45,85.00,118.00,Keimed Pharma,Rack B-02
+Metformin 500mg,Glycomet 500,Metformin HCl,Antidiabetic,strip,25,200,10,3,MedPlus Wholesale,PILOT-MET-01,2027-08-20,90,32.00,45.00,MedPlus Wholesale,Rack C-04
+Pantoprazole 40mg,Pan 40,Pantoprazole,Gastrointestinal,strip,30,240,10,2,Apollo Distributors,PILOT-PAN-01,2027-05-10,110,92.00,145.00,Apollo Distributors,Rack A-05
+ORS Sachet 21.8g,Electral,Oral Rehydration Salts,Electrolytes,sachet,20,180,10,3,Keimed Pharma,PILOT-ORS-01,2026-12-12,25,16.50,22.00,Keimed Pharma,Shelf D-01
+Cough Expectorant Syrup,Ascoril LS,Ambroxol + Levosalbutamol,Respiratory,bottle,10,80,1,4,MedPlus Wholesale,PILOT-ASC-01,2027-02-28,35,96.00,132.00,MedPlus Wholesale,Rack E-02

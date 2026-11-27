@@ -18,6 +18,11 @@ import type {
   PurchaseRecommendationItem,
   PurchaseRecommendationListResponse,
   PurchaseRecommendationSummaryResponse,
+  OnboardingPreviewResponse,
+  OnboardingConfirmResponse,
+  ReconciliationReportResponse,
+  PhysicalCompareResponse,
+  ReconciliationAdjustResponse,
   RiskItemResponse,
   RiskListResponse,
   RiskSummaryResponse,
@@ -418,6 +423,49 @@ export const medstockApi = {
       {},
       params
     ),
+
+  // Pilot Onboarding & Inventory Reconciliation
+  downloadOnboardingTemplate: () =>
+    downloadTextFile('/api/onboarding/template', 'pilot_onboarding_template.csv'),
+
+  previewOnboardingFile: (file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request<OnboardingPreviewResponse>('/api/onboarding/preview', {
+      method: 'POST',
+      body: formData,
+    })
+  },
+
+  confirmOnboarding: (payload: Record<string, unknown>) =>
+    request<OnboardingConfirmResponse>('/api/onboarding/confirm', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getReconciliationReport: (medicineId?: number) =>
+    request<ReconciliationReportResponse>(
+      '/api/reconciliation',
+      {},
+      medicineId ? { medicine_id: medicineId } : undefined
+    ),
+
+  comparePhysicalCounts: (counts: { batch_id: number; physical_count: number; notes?: string }[]) =>
+    request<PhysicalCompareResponse>('/api/reconciliation/physical-compare', {
+      method: 'POST',
+      body: JSON.stringify({ counts }),
+    }),
+
+  applyReconciliationAdjustment: (payload: {
+    batch_id: number
+    physical_count: number
+    reason: string
+    idempotency_key?: string
+  }) =>
+    request<ReconciliationAdjustResponse>('/api/reconciliation/adjust', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 }
 
 export function formatApiError(err: unknown): string {

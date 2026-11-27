@@ -6,6 +6,7 @@ import { Badge } from '../common/Badge'
 import { Modal } from '../common/Modal'
 import { EmptyState } from '../common/EmptyState'
 import { ApiStateBanner } from '../common/ApiStateBanner'
+import { PilotOnboardingModal, ReconciliationModal } from '../inventory/PilotToolsModal'
 import {
   Search,
   Filter,
@@ -17,6 +18,8 @@ import {
   Download,
   Plus,
   History,
+  Upload,
+  ClipboardCheck,
 } from 'lucide-react'
 
 export const InventoryPage: React.FC = () => {
@@ -72,6 +75,8 @@ export const InventoryPage: React.FC = () => {
   const [batchSupplier, setBatchSupplier] = useState('')
   const [batchRack, setBatchRack] = useState('')
   const [isCreatingBatch, setIsCreatingBatch] = useState(false)
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false)
+  const [isReconciliationOpen, setIsReconciliationOpen] = useState(false)
 
   const categories = useMemo(() => {
     const set = new Set<string>()
@@ -319,6 +324,20 @@ export const InventoryPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setIsOnboardingOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Pilot Import (CSV/XLSX)
+          </button>
+          <button
+            onClick={() => setIsReconciliationOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs"
+          >
+            <ClipboardCheck className="w-3.5 h-3.5" />
+            Reconcile Stock
+          </button>
           <button
             onClick={handleExportCsv}
             disabled={filteredMedicines.length === 0}
@@ -1149,6 +1168,15 @@ export const InventoryPage: React.FC = () => {
           </form>
         </Modal>
       )}
+
+      <PilotOnboardingModal
+        isOpen={isOnboardingOpen}
+        onClose={() => setIsOnboardingOpen(false)}
+      />
+      <ReconciliationModal
+        isOpen={isReconciliationOpen}
+        onClose={() => setIsReconciliationOpen(false)}
+      />
     </div>
   )
 }

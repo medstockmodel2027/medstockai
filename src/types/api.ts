@@ -690,3 +690,143 @@ export interface PurchaseRecommendationSummaryResponse {
   automatic_ordering_enabled: boolean
   generated_at: string
 }
+
+export interface OnboardingImportSummary {
+  total_records: number
+  successfully_imported_records: number
+  rejected_records: number
+  duplicate_records: number
+  missing_information_records: number
+}
+
+export interface OnboardingRowPreview {
+  row_number: number
+  status: 'READY' | 'DUPLICATE' | 'REJECTED' | string
+  medicine_name: string
+  brand_name: string | null
+  generic_name: string | null
+  category: string | null
+  unit: string
+  reorder_level: number
+  batch_number: string | null
+  expiry_date: string | null
+  opening_stock: number
+  supplier_name: string | null
+  errors: string[]
+  missing_fields: string[]
+  warnings: string[]
+}
+
+export interface OnboardingPreviewResponse {
+  filename: string
+  file_format: string
+  can_confirm_valid_rows: boolean
+  summary: OnboardingImportSummary
+  rows: OnboardingRowPreview[]
+  confirm_payload: Record<string, unknown> | null
+}
+
+export interface OnboardingConfirmResponse {
+  medicines_created: number
+  medicines_reused: number
+  batches_created: number
+  opening_stock_units_recorded: number
+  rejected_count: number
+  duplicate_count: number
+  summary: OnboardingImportSummary
+  rejected_details: string[]
+  imported_at: string
+}
+
+export interface BatchReconciliationItem {
+  batch_id: number
+  medicine_id: number
+  medicine_name: string
+  brand_name: string | null
+  batch_number: string
+  unit: string
+  opening_stock: number
+  purchased_stock: number
+  returned_stock: number
+  sold_stock: number
+  expired_writeoff_stock: number
+  adjustment_net: number
+  expected_ledger_stock: number
+  current_system_stock: number
+  discrepancy: number
+  status: 'MATCHED' | 'DISCREPANCY' | string
+}
+
+export interface MedicineReconciliationItem {
+  medicine_id: number
+  medicine_name: string
+  brand_name: string | null
+  unit: string
+  opening_stock: number
+  purchased_stock: number
+  returned_stock: number
+  sold_stock: number
+  expired_writeoff_stock: number
+  adjustment_net: number
+  expected_ledger_stock: number
+  current_system_stock: number
+  discrepancy: number
+  batch_count: number
+  status: 'MATCHED' | 'DISCREPANCY' | string
+}
+
+export interface ReconciliationReportResponse {
+  total_medicines: number
+  total_batches: number
+  matched_batches: number
+  discrepancy_batches: number
+  total_opening_stock: number
+  total_purchased_stock: number
+  total_returned_stock: number
+  total_sold_stock: number
+  total_expired_writeoff_stock: number
+  total_adjustment_net: number
+  total_expected_ledger_stock: number
+  total_current_system_stock: number
+  net_discrepancy: number
+  batches: BatchReconciliationItem[]
+  medicines: MedicineReconciliationItem[]
+  generated_at: string
+}
+
+export interface PhysicalDiscrepancyItem {
+  batch_id: number
+  medicine_id: number
+  medicine_name: string
+  batch_number: string
+  unit: string
+  system_stock: number
+  physical_count: number
+  variance: number
+  status: 'MATCHED' | 'SURPLUS' | 'SHORTAGE' | string
+  notes: string | null
+}
+
+export interface PhysicalCompareResponse {
+  total_counted: number
+  matched_count: number
+  shortage_count: number
+  surplus_count: number
+  total_variance_units: number
+  stock_modified: boolean
+  items: PhysicalDiscrepancyItem[]
+  generated_at: string
+}
+
+export interface ReconciliationAdjustResponse {
+  batch_id: number
+  medicine_id: number
+  medicine_name: string
+  batch_number: string
+  stock_before: number
+  stock_after: number
+  adjustment_quantity: number
+  transaction_id: number | null
+  reason: string
+  message: string
+}

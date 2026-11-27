@@ -77,6 +77,25 @@ from app.schemas.purchase_recommendation import (
     PurchaseRecommendationSummaryResponse,
     RecommendationUrgency,
 )
+from app.schemas.onboarding import (
+    OnboardingConfirmRequest,
+    OnboardingConfirmResponse,
+    OnboardingImportSummary,
+    OnboardingPreviewResponse,
+    OnboardingRowInput,
+    OnboardingRowPreview,
+)
+from app.schemas.reconciliation import (
+    BatchReconciliationItem,
+    MedicineReconciliationItem,
+    PhysicalCompareRequest,
+    PhysicalCompareResponse,
+    PhysicalCountEntry,
+    PhysicalDiscrepancyItem,
+    ReconciliationAdjustRequest,
+    ReconciliationAdjustResponse,
+    ReconciliationReportResponse,
+)
 
 __all__ = [
     "ApiHealthResponse",
@@ -142,5 +161,20 @@ __all__ = [
     "PurchaseRecommendationItem",
     "PurchaseRecommendationListResponse",
     "PurchaseRecommendationSummaryResponse",
+    "OnboardingImportSummary",
+    "OnboardingRowPreview",
+    "OnboardingPreviewResponse",
+    "OnboardingRowInput",
+    "OnboardingConfirmRequest",
+    "OnboardingConfirmResponse",
+    "BatchReconciliationItem",
+    "MedicineReconciliationItem",
+    "ReconciliationReportResponse",
+    "PhysicalCountEntry",
+    "PhysicalCompareRequest",
+    "PhysicalDiscrepancyItem",
+    "PhysicalCompareResponse",
+    "ReconciliationAdjustRequest",
+    "ReconciliationAdjustResponse",
 ]
 
